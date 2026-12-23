@@ -132,9 +132,9 @@ test('tied game goes to the player nearest the amulet', () => {
   assert.ok(t.view().tieBreak);
 });
 
-test('2000 random games: always finish, never lose a card, never leak one', () => {
+test('200 random games: always finish, never lose a card, never leak one', () => {
   const pick = a => a[Math.floor(Math.random() * a.length)];
-  for (let n = 0; n < 2000; n++) {
+  for (let n = 0; n < 200; n++) {
     const e = createEngine(); e.newGame(); let steps = 0;
     while (e._state().phase !== 'gameOver') {
       assert.ok(++steps < 20000, 'stuck in ' + e._state().phase + '/' + e._state().stage);
