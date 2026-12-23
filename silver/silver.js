@@ -20,17 +20,17 @@
            'exchange' matters when exchanging cards                                      */
   const CARDS = {
     0:  { name: 'Villager',        when: 'always',   text: 'If both Villagers are face up (in any villages), the round ends immediately.' },
-    1:  { name: 'Squire',          when: 'always',   text: 'While any Squire is face up, the top card of the deck is face up. A card drawn that way enters a village face up.' },
-    2:  { name: 'Empath',          when: 'faceup',   text: 'Once per turn, look at one of your face-down cards.' },
-    3:  { name: 'Bodyguard',       when: 'faceup',   text: 'The cards next to it cannot be viewed or moved by opponents.' },
-    4:  { name: 'Rascal',          when: 'faceup',   text: 'Once per turn, look at the top card of the deck.' },
+    1:  { name: 'Squire',          when: 'always',   text: 'Each face-up Squire puts one extra face-up card next to the deck. Take one of those instead of drawing if you like; it enters your village face up.' },
+    2:  { name: 'Empath',          when: 'faceup',   text: 'Each face-up Empath lets you peek at one of your face-down cards during your turn.' },
+    3:  { name: 'Bodyguard',       when: 'faceup',   text: 'Choose one of your other cards to guard. Your opponent cannot look at, turn or move that card or its Bodyguard.' },
+    4:  { name: 'Rascal',          when: 'faceup',   text: 'You draw one extra deck card per face-up Rascal, keep one, and put the others back on top.' },
     5:  { name: 'Exposer',         when: 'discard',  text: 'Turn one of your face-down cards face up.' },
-    6:  { name: 'Revealer',        when: 'discard',  text: "Turn one of an opponent's face-down cards face up." },
-    7:  { name: 'Beholder',        when: 'discard',  text: 'Look at two of your cards.' },
-    8:  { name: 'Apprentice Seer', when: 'discard',  text: "Look at one of an opponent's cards." },
-    9:  { name: 'Seer',            when: 'discard',  text: "Look at one of your cards and one of an opponent's cards." },
-    10: { name: 'Master',          when: 'discard',  text: 'Flip any one card in any village (face up ↔ face down).' },
-    11: { name: 'Witch',           when: 'discard',  text: "Look at one of your cards and one of an opponent's; you may swap them." },
+    6:  { name: 'Revealer',        when: 'discard',  text: "Turn any face-down card face up, in either village." },
+    7:  { name: 'Beholder',        when: 'discard',  text: 'Look at two of your face-down cards.' },
+    8:  { name: 'Apprentice Seer', when: 'discard',  text: "Look at one of your opponent's face-down cards." },
+    9:  { name: 'Seer',            when: 'discard',  text: 'Look at any one face-down card, in either village.' },
+    10: { name: 'Master',          when: 'discard',  text: 'Search the discard pile and trade any card there for one of yours, or for a matching set.' },
+    11: { name: 'Witch',           when: 'discard',  text: "Look at the top card of the deck, then trade it face down for one of your opponent's cards, one of yours, or a matching set of yours." },
     12: { name: 'Robber',          when: 'discard',  text: "Swap one of your cards with one of an opponent's, then look at your new card." },
     13: { name: 'Doppelgänger',    when: 'exchange', text: 'Matches any value in a multi-card exchange. Scores 13.' },
   };
@@ -46,12 +46,10 @@
   function abilitySteps(v) {
     switch (v) {
       case 5:  return [{ owner: 'self', faceDown: true, label: 'Pick one of your face-down cards to turn face up' }];
-      case 6:  return [{ owner: 'opp', faceDown: true, label: "Pick one of your opponent's face-down cards to turn face up" }];
-      case 7:  return [{ owner: 'self', label: 'Pick a card of yours to look at' }, { owner: 'self', label: 'Pick a second card of yours to look at', optional: true }];
-      case 8:  return [{ owner: 'opp', label: "Pick one of your opponent's cards to look at" }];
-      case 9:  return [{ owner: 'self', label: 'Pick one of your cards to look at' }, { owner: 'opp', label: "Now pick one of your opponent's cards" }];
-      case 10: return [{ owner: 'any', label: 'Pick any card to flip' }];
-      case 11: return [{ owner: 'self', label: 'Pick one of your cards' }, { owner: 'opp', label: "Pick one of your opponent's cards" }];
+      case 6:  return [{ owner: 'any', faceDown: true, label: 'Pick any face-down card to turn face up' }];
+      case 7:  return [{ owner: 'self', faceDown: true, label: 'Pick a face-down card of yours to look at' }, { owner: 'self', faceDown: true, label: 'Pick a second one to look at', optional: true }];
+      case 8:  return [{ owner: 'opp', faceDown: true, label: "Pick one of your opponent's face-down cards to look at" }];
+      case 9:  return [{ owner: 'any', faceDown: true, label: 'Pick any face-down card to look at' }];
       case 12: return [{ owner: 'self', label: 'Pick one of your cards to give away' }, { owner: 'opp', label: "Pick one of your opponent's cards to take" }];
     }
     return null;
@@ -67,7 +65,7 @@
     const cn = c => '<b>' + c.v + '</b> ' + CARDS[c.v].name;
 
     function newGame() {
-      g = { round: 0, totals: [0, 0], history: [], amulet: null, starter: Math.random() < 0.5 ? 0 : 1, log: [] };
+      g = { round: 0, totals: [0, 0], history: [], amulet: null, near: null, starter: Math.random() < 0.5 ? 0 : 1, log: [] };
       startRound();
     }
 
@@ -84,7 +82,8 @@
       g.discard = [first];
       g.knows = [new Set(), new Set()];
       g.flash = [new Set(), new Set()];
-      g.deckPeek = [null, null];
+      g.side = [];              // face-up cards next to the deck (Squire)
+      g.guards = {};            // face-up Bodyguard id -> id of the card it guards
       g.amuletOn = null; g.caller = null; g.finalTurns = 0;
       g.drawn = null; g.hl = new Set();
       g.turn = g.starter; g.phase = 'peek'; g.peeks = [[], []]; g.ready = [false, false];
@@ -95,23 +94,36 @@
 
     // ---- helpers ----
     const knowsCard = (p, c) => c.faceUp || g.knows[p].has(c.id);
-    const hasFaceUp = (p, v) => g.villages[p].some(c => c.faceUp && c.v === v);
-    const squireActive = () => g.deck.length > 0 && g.villages.some(vil => vil.some(c => c.faceUp && c.v === 1));
+    const faceUps = (p, v) => g.villages[p].filter(c => c.faceUp && c.v === v);
     function find(id) {
       for (const o of [0, 1]) { const c = g.villages[o].find(x => x.id === id); if (c) return { owner: o, card: c }; }
       return null;
     }
-    function guarded(owner, idx) {
-      const vil = g.villages[owner];
-      return [idx - 1, idx + 1].some(j => vil[j] && vil[j].faceUp && vil[j].v === 3);
+    // A guard ends when either card leaves the village or the Bodyguard is turned face down.
+    function tidyGuards() {
+      for (const id of Object.keys(g.guards)) {
+        const b = find(+id), t = find(g.guards[id]);
+        if (!b || !b.card.faceUp || !t || t.owner !== b.owner) delete g.guards[id];
+      }
     }
+    const isGuarded = card => Object.values(g.guards).includes(card.id);
     function targetable(actor, owner, card) {
       if (card.id === g.amuletOn) return false;
-      if (owner !== actor && guarded(owner, g.villages[owner].indexOf(card))) return false;
+      if (owner !== actor && (isGuarded(card) || g.guards[card.id] !== undefined)) return false;
       return true;
     }
+    function refillSide() {
+      const want = faceUps(0, 1).length + faceUps(1, 1).length;
+      while (g.side.length < want && g.deck.length) {
+        const c = g.deck.pop();
+        c.faceUp = true; g.side.push(c);
+      }
+    }
+    // Empaths not used yet this turn, if there is anything to look at.
+    const freeEmpaths = p => g.villages[p].some(c => !c.faceUp && targetable(p, p, c))
+      ? faceUps(p, 2).filter(c => !g.flags.empaths.includes(c.id)) : [];
+    const idleGuards = p => g.villages[p].length > 1 ? faceUps(p, 3).filter(c => g.guards[c.id] === undefined) : [];
     function toDiscard(c) { c.faceUp = true; g.discard.push(c); }
-    function setFaceDown(c) { if (c.faceUp) { g.knows[0].add(c.id); g.knows[1].add(c.id); } c.faceUp = false; }
     function swapCards(a, b) {
       const A = find(a.id), B = find(b.id);
       const ia = g.villages[A.owner].indexOf(a), ib = g.villages[B.owner].indexOf(b);
@@ -133,6 +145,9 @@
       return out;
     }
     function abilityPossible(actor, v) {
+      if (v === 10) return g.discard.length > (g.drawn ? 0 : 1) &&   // not counting the Master itself
+         g.villages[actor].some(c => targetable(actor, actor, c));
+      if (v === 11) return g.deck.length > 0 && [0, 1].some(o => g.villages[o].some(c => targetable(actor, o, c)));
       const steps = abilitySteps(v); if (!steps) return false;
       const picked = [];
       for (const s of steps) {
@@ -144,6 +159,7 @@
     }
 
     // ---- exchange ----
+    // Returns true when done, false when the player still has to choose an end for the leftover card.
     function doExchange(p, cards) {
       const d = g.drawn, vil = g.villages[p], card = d.card;
       const vals = cards.map(c => c.v).filter(v => v !== 13);
@@ -162,39 +178,36 @@
           cards.map(cn).join(', ') + ') for ' + (enterFaceUp ? cn(card) : 'the drawn card') + '.');
       } else {
         cards.forEach(c => { g.knows[0].add(c.id); g.knows[1].add(c.id); c.faceUp = false; });
-        card.faceUp = enterFaceUp; vil.push(card); g.knows[p].add(card.id);
-        if (enterFaceUp) { g.knows[0].add(card.id); g.knows[1].add(card.id); }
-        let pen = '';
-        if (cards.length >= 3 && g.deck.length) { const x = g.deck.pop(); x.faceUp = false; vil.push(x); pen = ' plus a penalty card'; }
-        g.hl = new Set(cards.map(c => c.id).concat(card.id));
-        log(p, '{P' + p + '} tried to exchange ' + cards.map(cn).join(', ') +
-          " — they don't match! They go back face down, and the drawn card is added" + pen + '.');
+        g.hl = new Set(cards.map(c => c.id));
+        log(p, '{P' + p + '} tried to exchange ' + cards.map(cn).join(', ') + ", but they don't match. They go back face down.");
+        g.stage = 'place'; g.pending = { faceUp: enterFaceUp, extra: cards.length >= 3 };
+        return false;
       }
+      g.drawn = null;
+      return true;
+    }
+    function placeLeftover(p, left) {
+      const vil = g.villages[p], card = g.drawn.card, put = c => (left ? vil.unshift(c) : vil.push(c));
+      card.faceUp = g.pending.faceUp; put(card); g.knows[p].add(card.id);
+      let extra = '';
+      if (g.pending.extra && g.deck.length) { const x = g.deck.pop(); x.faceUp = false; put(x); extra = ' and a penalty card'; }
+      g.hl = new Set([card.id]);
+      log(p, '{P' + p + '} added the drawn card' + extra + ' to the ' + (left ? 'left' : 'right') + ' end.');
       g.drawn = null;
     }
 
     // ---- abilities ----
-    function applyAbility(actor, v, cards, witchSwap) {
+    function applyAbility(actor, v, cards) {
       const P = '{P' + actor + '}', T = '{S' + opp(actor) + '}';
       g.hl = new Set(cards.map(c => c.id));
+      const whose = c => (find(c.id).owner === actor ? '{S' + actor + '} own' : T);
       const see = cs => cs.forEach(c => { g.knows[actor].add(c.id); g.flash[actor].add(c.id); });
       switch (v) {
         case 5: cards[0].faceUp = true; log(actor, P + ' turned ' + cn(cards[0]) + ' face up (Exposer).'); break;
-        case 6: cards[0].faceUp = true; log(actor, P + ' turned ' + T + ' ' + cn(cards[0]) + ' face up (Revealer).'); break;
+        case 6: cards[0].faceUp = true; log(actor, P + ' turned ' + whose(cards[0]) + ' ' + cn(cards[0]) + ' face up (Revealer).'); break;
         case 7: see(cards); log(actor, P + ' looked at ' + cards.length + ' of {S' + actor + '} own cards (Beholder).'); break;
         case 8: see(cards); log(actor, P + ' looked at one of ' + T + ' cards (Apprentice Seer).'); break;
-        case 9: see(cards); log(actor, P + ' looked at one own card and one of ' + T + ' cards (Seer).'); break;
-        case 10: {
-          const c = cards[0];
-          if (c.faceUp) { setFaceDown(c); log(actor, P + ' flipped ' + cn(c) + ' face down (Master).'); }
-          else { c.faceUp = true; log(actor, P + ' flipped ' + cn(c) + ' face up (Master).'); }
-          break;
-        }
-        case 11:
-          cards.forEach(c => g.knows[actor].add(c.id));
-          if (witchSwap) { swapCards(cards[0], cards[1]); log(actor, P + ' looked at two cards and swapped them (Witch).'); }
-          else log(actor, P + ' looked at two cards and kept them (Witch).');
-          break;
+        case 9: see(cards); log(actor, P + ' looked at one of ' + whose(cards[0]) + ' cards (Seer).'); break;
         case 12:
           swapCards(cards[0], cards[1]); see([cards[1]]);
           log(actor, P + ' swapped a card with ' + T + ' village and looked at the new one (Robber).');
@@ -205,9 +218,18 @@
     // ---- turn flow ----
     function beginTurn() {
       if (g.caller !== null && g.finalTurns <= 0) return endRound('vote');
-      if (g.deck.length === 0) return endRound('deck');
-      g.flags = { noCall: false, empath: false, rascal: false };
+      if (!g.deck.length && !g.side.length) return endRound('deck');
+      refillSide();
+      g.flags = { noCall: false, empaths: [], start: g.villages[g.turn].filter(c => c.faceUp).map(c => c.id) };
       g.stage = 'main'; g.pending = null;
+    }
+    // An Empath or Bodyguard that turned up during this turn may still be used before it ends.
+    const lateCards = p => freeEmpaths(p).concat(idleGuards(p)).filter(c => !g.flags.start.includes(c.id));
+    function finishTurn(p) {
+      g.drawn = null; g.pending = null;
+      tidyGuards();
+      if (checkVillagers()) return;
+      if (lateCards(p).length) g.stage = 'end'; else endTurn();
     }
     function endTurn(wasCall) {
       g.drawn = null; g.pending = null;
@@ -237,13 +259,17 @@
       }
       g.totals[0] += score[0]; g.totals[1] += score[1];
       g.history.push({ sums, score });
-      g.starter = score[0] < score[1] ? 0 : score[1] < score[0] ? 1 : (g.caller !== null ? g.caller : g.starter);
+      // The amulet lies nearest the lowest score; a tie leaves it where it was, else left of the first player.
+      g.near = score[0] < score[1] ? 0 : score[1] < score[0] ? 1
+        : g.amulet !== null ? g.amulet : g.near !== null ? g.near : opp(g.starter);
+      g.starter = g.near;
       g.lastRound = { sums, score, note };
       g.phase = g.round >= ROUNDS ? 'gameOver' : 'roundEnd';
       log(null, 'Round ' + g.round + ' over. ' + note + '.');
       if (g.phase === 'gameOver') {
-        const w = g.totals[0] < g.totals[1] ? 0 : g.totals[1] < g.totals[0] ? 1 : null;
-        log(null, w === null ? 'The game is a tie!' : '{P' + w + '} win the game!');
+        const w = g.totals[0] < g.totals[1] ? 0 : g.totals[1] < g.totals[0] ? 1 : g.near;
+        g.winner = w; g.tieBreak = g.totals[0] === g.totals[1];
+        log(null, '{P' + w + '} win the game' + (g.tieBreak ? ' on the Silver Amulet tie-break!' : '!'));
       }
     }
 
@@ -293,22 +319,31 @@
           endTurn(true);
           break;
         case 'empath': {
-          if (g.stage !== 'main' || !hasFaceUp(p, 2) || g.flags.empath) break;
-          const f = find(a.id);
-          if (!f || f.owner !== p || f.card.faceUp || !targetable(p, p, f.card)) break;
+          if (!['main', 'drawn', 'end'].includes(g.stage)) break;
+          const free = freeEmpaths(p), f = find(a.id);
+          if (!free.length || !f || f.owner !== p || f.card.faceUp || !targetable(p, p, f.card)) break;
           g.knows[p].add(f.card.id); g.flash[p].add(f.card.id);
-          g.flags.empath = true; g.flags.noCall = true;
-          log(p, P + ' used the Empath to look at one of {S' + p + '} cards.');
+          g.flags.empaths.push(free[0].id); g.flags.noCall = true;
+          log(p, P + ' used an Empath to look at one of {S' + p + '} cards.');
+          if (g.stage === 'end' && !lateCards(p).length) endTurn();
           break;
         }
-        case 'rascal': {
-          if (g.stage !== 'main' || !hasFaceUp(p, 4) || g.flags.rascal || !g.deck.length || squireActive()) break;
-          const top = g.deck[g.deck.length - 1];
-          g.knows[p].add(top.id); g.deckPeek[p] = top.id;
-          g.flags.rascal = true; g.flags.noCall = true;
-          log(p, P + ' used the Rascal to look at the top of the deck.');
+        case 'guard': {
+          if (!['main', 'drawn', 'end'].includes(g.stage)) break;
+          const b = faceUps(p, 3).find(c => c.id === a.id), t = find(a.target);
+          if (!b || !t || t.owner !== p || t.card === b || g.guards[b.id] === t.card.id) break;
+          g.guards[b.id] = t.card.id; g.flags.noCall = true; g.hl = new Set([t.card.id]);
+          log(p, P + ' set a Bodyguard to guard one of {S' + p + '} cards.');
+          if (g.stage === 'end' && !lateCards(p).length) endTurn();
           break;
         }
+        case 'done':
+          if (g.stage === 'end') endTurn();
+          break;
+        case 'place':
+          if (g.stage !== 'place') break;
+          placeLeftover(p, !!a.left); finishTurn(p);
+          break;
         case 'amulet': {
           if (g.stage !== 'main' || g.amulet !== p || g.amuletOn !== null) break;
           const f = find(a.id);
@@ -319,12 +354,31 @@
         }
         case 'draw': {
           if (g.stage !== 'main' || !g.deck.length) break;
-          const revealed = squireActive();
-          const card = g.deck.pop();
-          g.drawn = { card, from: 'deck', revealed };
-          g.knows[p].add(card.id); if (revealed) g.knows[opp(p)].add(card.id);
+          const n = Math.min(1 + faceUps(p, 4).length, g.deck.length);
+          const cards = [];
+          for (let i = 0; i < n; i++) { cards.push(g.deck.pop()); g.knows[p].add(cards[i].id); }
+          g.flags.noCall = true;
+          if (n === 1) { g.drawn = { card: cards[0], from: 'deck' }; g.stage = 'drawn'; log(p, P + ' drew from the deck.'); }
+          else { g.stage = 'choose'; g.pending = { cards }; log(p, P + ' drew ' + n + ' cards to choose from (Rascal).'); }
+          break;
+        }
+        case 'keep': {
+          if (g.stage !== 'choose') break;
+          const card = g.pending.cards.find(c => c.id === a.id);
+          if (!card) break;
+          // the rest go back on top in the order they were
+          g.pending.cards.slice().reverse().forEach(c => { if (c !== card) g.deck.push(c); });
+          g.drawn = { card, from: 'deck' }; g.stage = 'drawn'; g.pending = null;
+          break;
+        }
+        case 'side': {
+          if (g.stage !== 'main') break;
+          const i = g.side.findIndex(c => c.id === a.id);
+          if (i < 0) break;
+          const card = g.side.splice(i, 1)[0];
+          g.drawn = { card, from: 'deck', revealed: true };
           g.flags.noCall = true; g.stage = 'drawn';
-          log(p, P + ' drew from the deck' + (revealed ? ' (face up: ' + cn(card) + ')' : '') + '.');
+          log(p, P + ' took ' + cn(card) + ' from beside the deck (Squire).');
           break;
         }
         case 'take': {
@@ -333,13 +387,13 @@
           const card = g.discard.pop();
           g.drawn = { card, from: 'discard' }; g.flags.noCall = true;
           log(p, P + ' took ' + cn(card) + ' from the discard pile.');
-          doExchange(p, cards); endTurn();
+          if (doExchange(p, cards)) finishTurn(p);
           break;
         }
         case 'exchange': {
           if (g.stage !== 'drawn') break;
           const cards = ownCards(); if (!cards) break;
-          doExchange(p, cards); endTurn();
+          if (doExchange(p, cards)) finishTurn(p);
           break;
         }
         case 'discard': {
@@ -351,18 +405,35 @@
             g.stage = 'ability'; g.pending = { v: card.v };
           } else {
             log(p, P + ' discarded ' + cn(card) + '.');
-            endTurn();
+            finishTurn(p);
           }
           break;
         }
         case 'skip':
           if (g.stage !== 'ability') break;
           log(p, P + ' skipped the ability.');
-          endTurn();
+          finishTurn(p);
           break;
         case 'ability': {
           if (g.stage !== 'ability') break;
-          const v = g.pending.v, steps = abilitySteps(v), picks = [], pickedIds = [];
+          const v = g.pending.v;
+          if (v === 11) {                       // Witch: look first, then the card must be placed
+            const card = g.deck.pop();
+            g.knows[p].add(card.id);
+            g.drawn = { card, from: 'deck' }; g.stage = 'witch';
+            log(p, P + ' looked at the top card of the deck (Witch).');
+            break;
+          }
+          if (v === 10) {                       // Master: a.id from the discard pile for own cards
+            const i = g.discard.findIndex(c => c.id === a.id), cards = ownCards();
+            if (i < 0 || i === g.discard.length - 1 || !cards) break;   // the last card is the Master itself
+            const card = g.discard.splice(i, 1)[0];
+            g.drawn = { card, from: 'discard' };
+            log(p, P + ' took ' + cn(card) + ' out of the discard pile (Master).');
+            if (doExchange(p, cards)) finishTurn(p);
+            break;
+          }
+          const steps = abilitySteps(v), picks = [], pickedIds = [];
           let valid = true;
           for (let i = 0; i < steps.length; i++) {
             const id = ids[i];
@@ -372,21 +443,27 @@
             picks.push(c.card); pickedIds.push(id);
           }
           if (!valid || !picks.length) break;
-          if (v === 11) {
-            picks.forEach(c => { g.knows[p].add(c.id); g.flash[p].add(c.id); });
-            g.hl = new Set(pickedIds);
-            g.stage = 'witch'; g.pending = { v, picks };
-          } else {
-            applyAbility(p, v, picks);
-            endTurn();
-          }
+          applyAbility(p, v, picks);
+          finishTurn(p);
           break;
         }
-        case 'witch':
+        case 'witch': {
           if (g.stage !== 'witch') break;
-          applyAbility(p, 11, g.pending.picks, !!a.swap);
-          endTurn();
+          const f = ids.length === 1 ? find(ids[0]) : null;
+          if (f && f.owner !== p) {
+            if (!targetable(p, f.owner, f.card)) break;
+            const vil = g.villages[f.owner], card = g.drawn.card;
+            card.faceUp = false;
+            vil[vil.indexOf(f.card)] = card; toDiscard(f.card);
+            g.hl = new Set([card.id]);
+            log(p, P + ' put that card in {S' + f.owner + '} village and discarded ' + cn(f.card) + ' (Witch).');
+            finishTurn(p);
+            break;
+          }
+          const cards = ownCards();
+          if (cards && doExchange(p, cards)) finishTurn(p);
           break;
+        }
       }
       changed();
     }
@@ -395,29 +472,32 @@
     function viewFor(p) {
       if (!g) return null;
       const reveal = g.phase === 'roundEnd' || g.phase === 'gameOver';
-      const villages = [0, 1].map(o => g.villages[o].map((c, i) => {
+      const villages = [0, 1].map(o => g.villages[o].map(c => {
         const seen = c.faceUp || reveal || g.flash[p].has(c.id);
         return { id: c.id, v: seen ? c.v : null, up: c.faceUp || reveal, peeked: g.peeks[p].includes(c.id),
-                 t: targetable(p, o, c), g: guarded(o, i) };
+                 t: targetable(p, o, c), g: isGuarded(c), gs: g.guards[c.id] !== undefined };
       }));
       const top = g.deck[g.deck.length - 1];
-      const showTop = !!top && (squireActive() || g.deckPeek[p] === top.id);
       const dt = g.discard[g.discard.length - 1];
       const mine = myTurn(p);
       const view = {
         me: p, round: g.round, rounds: ROUNDS, phase: g.phase, stage: mine ? g.stage : null,
         turn: g.turn, caller: g.caller, amulet: g.amulet, amuletOn: g.amuletOn,
         totals: g.totals, history: g.history, villages,
-        deck: { count: g.deck.length, topId: top ? top.id : null, topV: showTop ? top.v : null, squire: squireActive() },
+        deck: { count: g.deck.length, topId: top ? top.id : null },
+        side: g.side.map(c => ({ id: c.id, v: c.v })),
         discardTop: dt ? { id: dt.id, v: dt.v } : null,
         drawn: g.drawn ? { id: g.drawn.card.id, from: g.drawn.from,
                            v: (g.turn === p || g.drawn.from === 'discard' || g.drawn.revealed) ? g.drawn.card.v : null } : null,
         flash: Array.from(g.flash[p]), hl: Array.from(g.hl),
         peeks: g.peeks[p].length, ready: !!g.ready[p], oppReady: !!g.ready[opp(p)],
         canCall: canCall(p),
-        empath: mine && g.stage === 'main' && hasFaceUp(p, 2) && !g.flags.empath &&
-                g.villages[p].some(c => !c.faceUp && targetable(p, p, c)),
-        rascal: mine && g.stage === 'main' && hasFaceUp(p, 4) && !g.flags.rascal && g.deck.length > 0 && !squireActive(),
+        empath: mine && ['main', 'drawn', 'end'].includes(g.stage) ? freeEmpaths(p).length : 0,
+        guards: mine && ['main', 'drawn', 'end'].includes(g.stage) && g.villages[p].length > 1 ? faceUps(p, 3).map(c => c.id) : [],
+        options: mine && g.stage === 'choose' ? g.pending.cards.map(c => ({ id: c.id, v: c.v })) : null,
+        master: mine && g.stage === 'ability' && g.pending.v === 10 ? g.discard.slice(0, -1).map(c => ({ id: c.id, v: c.v })) : null,
+        extraCard: mine && g.stage === 'place' && g.pending.extra && g.deck.length > 0,
+        winner: g.phase === 'gameOver' ? g.winner : null, tieBreak: !!g.tieBreak,
         amuletReady: mine && g.stage === 'main' && g.amulet === p && g.amuletOn === null,
         callBlocked: mine && g.stage === 'main' && g.caller === null && !canCall(p)
           ? (g.villages[p].length > MAX_CALL_CARDS ? 'Need ' + MAX_CALL_CARDS + ' or fewer cards to call' : 'You cannot call after using an ability or the Amulet this turn')
@@ -425,9 +505,8 @@
         drawnAbility: mine && g.stage === 'drawn' && CARDS[g.drawn.card.v].when === 'discard'
           ? { possible: abilityPossible(p, g.drawn.card.v) } : null,
         ability: mine && g.stage === 'ability'
-          ? { v: g.pending.v, steps: abilitySteps(g.pending.v).map(s => ({ label: s.label, optional: !!s.optional, owner: s.owner, faceDown: !!s.faceDown })) }
+          ? { v: g.pending.v, steps: (abilitySteps(g.pending.v) || []).map(s => ({ label: s.label, optional: !!s.optional, owner: s.owner, faceDown: !!s.faceDown })) }
           : null,
-        witch: mine && g.stage === 'witch' ? g.pending.picks.map(c => c.id) : null,
         lastRound: g.lastRound,
         log: g.log.slice(-60).map(e => ({
           who: e.p === null ? 'sys' : e.p === p ? 'you' : 'opp',
@@ -444,7 +523,7 @@
   /* ================================ CLIENT (UI) ================================ */
   function createClient(rootEl, dispatch, opts) {
     opts = opts || {};
-    let view = null, sel = [], picks = [], localMode = null, uiKey = '', drag = null, dropFrom = null;
+    let view = null, sel = [], picks = [], localMode = null, guardId = null, masterCard = null, uiKey = '', pickerSeen = false, drag = null, dropFrom = null;
 
     rootEl.innerHTML = `
       <div class="sv">
@@ -465,6 +544,7 @@
         <div class="sv-mid">
           <div class="sv-table">
             <div class="sv-pile"><div data-r="deck"></div><small data-r="deckLabel"></small></div>
+            <div class="sv-pile" data-r="sidePile"><div class="sv-side" data-r="side"></div><small>Squire</small></div>
             <div class="sv-pile"><div data-r="discard"></div><small>Discard</small></div>
             <div class="sv-pile"><div data-r="drawn"></div><small data-r="drawnLabel">&nbsp;</small></div>
             <div class="sv-pile" data-r="amuletPile"><div data-r="amulet"></div><small data-r="amuletLabel">&nbsp;</small></div>
@@ -524,6 +604,9 @@
       if (view.phase === 'peek') return owner === view.me && view.peeks < 2 && !c.peeked;
       if (!isMine()) return false;
       if (localMode === 'empath') return owner === view.me && !c.up && c.t;
+      if (localMode === 'guard') return owner === view.me && c.id !== guardId;
+      if (view.stage === 'ability' && view.master) return owner === view.me && c.t && !!masterCard;
+      if (view.stage === 'witch') return c.t;
       if (view.stage === 'ability') { const s = view.ability.steps[picks.length]; return !!s && stepCandidates(s).includes(c.id); }
       if (view.stage === 'main' || view.stage === 'drawn') return owner === view.me && c.t;
       return false;
@@ -531,12 +614,15 @@
     function onCardClick(owner, c) {
       if (view.phase === 'peek') return dispatch({ kind: 'peek', id: c.id });
       if (localMode === 'empath') { localMode = null; return dispatch({ kind: 'empath', id: c.id }); }
-      if (view.stage === 'ability') {
+      if (localMode === 'guard') { localMode = null; return dispatch({ kind: 'guard', id: guardId, target: c.id }); }
+      if (view.stage === 'witch' && owner !== view.me) { sel = sel[0] === c.id ? [] : [c.id]; return render(view); }
+      if (view.stage === 'ability' && !view.master) {
         picks.push(c.id);
         const next = view.ability.steps[picks.length];
         if (!next || (next.optional && !stepCandidates(next).length)) return sendAbility();
         return render(view);
       }
+      sel = sel.filter(id => myCard(id));
       const i = sel.indexOf(c.id);
       if (i >= 0) sel.splice(i, 1); else sel.push(c.id);
       render(view);
@@ -553,7 +639,7 @@
       if (view.hl.includes(c.id)) el.classList.add('sv-hl');
       if (sel.includes(c.id) || picks.includes(c.id)) el.classList.add('sv-selected');
       if (c.id === view.amuletOn) el.insertAdjacentHTML('beforeend', '<span class="sv-amulet-on" title="Protected by the Silver Amulet">✧</span>');
-      if (c.g) el.insertAdjacentHTML('beforeend', '<span class="sv-guard" title="Guarded by an adjacent Bodyguard">🛡</span>');
+      if (c.g) el.insertAdjacentHTML('beforeend', '<span class="sv-guard" title="Guarded by a Bodyguard">🛡</span>');
       if (clickable(owner, c)) { el.classList.add('sv-click'); el.addEventListener('click', () => onCardClick(owner, c)); }
       return el;
     }
@@ -564,8 +650,8 @@
       const snap = snapshot();
       view = v;
       const key = [v.round, v.turn, v.stage, v.phase].join('|');
-      if (key !== uiKey) { uiKey = key; sel = []; picks = []; localMode = null; }
-      sel = sel.filter(id => myCard(id) && myCard(id).t);
+      if (key !== uiKey) { uiKey = key; sel = []; picks = []; localMode = null; masterCard = null; pickerSeen = false; }
+      sel = sel.filter(id => v.villages.some(vil => vil.some(c => c.id === id && c.t)));
       const me = v.me, op = 1 - me, mine = isMine();
 
       R.round.textContent = 'Round ' + v.round + ' / ' + v.rounds + (v.caller !== null && v.phase === 'play' ? ' · ' + (v.caller === me ? 'you' : 'opponent') + ' called a vote' : '');
@@ -582,12 +668,19 @@
       // deck
       R.deck.innerHTML = '';
       if (v.deck.count) {
-        const de = v.deck.topV !== null ? faceEl(v.deck.topV) : backEl();
+        const de = backEl();
         de.dataset.id = v.deck.topId;
         if (mine && v.stage === 'main' && !localMode) de.dataset.drag = 'deck';
         R.deck.appendChild(de);
       } else R.deck.appendChild(emptyEl('empty'));
-      R.deckLabel.textContent = 'Deck · ' + v.deck.count + (v.deck.squire ? ' · top revealed' : '');
+      R.deckLabel.textContent = 'Deck · ' + v.deck.count;
+      // cards beside the deck (Squire)
+      R.side.innerHTML = ''; R.sidePile.hidden = !v.side.length;
+      v.side.forEach(c => {
+        const el = faceEl(c.v); el.dataset.id = c.id;
+        if (mine && v.stage === 'main' && !localMode) { el.classList.add('sv-click'); el.onclick = () => dispatch({ kind: 'side', id: c.id }); }
+        R.side.appendChild(el);
+      });
       // discard
       R.discard.innerHTML = '';
       const dte = v.discardTop ? faceEl(v.discardTop.v) : emptyEl('empty');
@@ -630,7 +723,27 @@
       animateFrom(snap);
 
       if (v.phase === 'roundEnd' || v.phase === 'gameOver') showSummary();
-      else R.overlay.hidden = true;
+      else if (!['rules', 'panel'].includes(R.overlay.dataset.shownFor) || (v.options || v.master) && !pickerSeen) R.overlay.hidden = true;
+      if ((v.options || v.master) && !pickerSeen) { pickerSeen = true; openPicker(); }
+    }
+
+    // Choose one card from a set: Rascal's draw, or the discard pile for the Master.
+    function openPicker() {
+      const master = !!view.master, cards = master ? view.master.slice().reverse() : view.options;
+      R.box.innerHTML = '<h2>' + (master ? 'Take a card from the discard pile' : 'Keep one card') + '</h2><p>' +
+        (master ? 'Pick one, then choose which of your cards to trade for it.' : 'The others go back on top of the deck.') +
+        '</p><div class="sv-picker"></div><div class="sv-box-actions"><button class="sv-btn">Look at the table</button></div>';
+      cards.forEach(c => {
+        const el = faceEl(c.v, 'sv-click'), b = document.createElement('button');
+        b.className = 'sv-pick'; b.setAttribute('aria-label', c.v + ' ' + CARDS[c.v].name); b.appendChild(el);
+        b.onclick = () => {
+          R.overlay.hidden = true;
+          if (master) { masterCard = c; sel = []; render(view); } else dispatch({ kind: 'keep', id: c.id });
+        };
+        R.box.querySelector('.sv-picker').appendChild(b);
+      });
+      R.box.querySelector('.sv-box-actions button').onclick = () => { R.overlay.hidden = true; };
+      R.overlay.dataset.shownFor = 'picker'; R.overlay.hidden = false;
     }
 
     function btn(label, fn, opts) {
@@ -661,15 +774,46 @@
         btn('Cancel', () => { localMode = null; render(view); });
         return;
       }
+      if (localMode === 'guard') {
+        P.innerHTML = '<span class="sv-muted">Bodyguard</span><br>Tap the card it should guard.';
+        btn('Cancel', () => { localMode = null; render(view); });
+        return;
+      }
+      const powers = () => {
+        if (v.empath) btn('Use Empath' + (v.empath > 1 ? ' (' + v.empath + ')' : ''), () => { localMode = 'empath'; sel = []; render(view); });
+        v.guards.forEach((id, i) => btn((myCard(id).gs ? 'Move' : 'Set') + ' Bodyguard' + (v.guards.length > 1 ? ' ' + (i + 1) : ''),
+          () => { localMode = 'guard'; guardId = id; sel = []; render(view); }));
+      };
+      const trade = go => {
+        btn('Trade' + (sel.length > 1 ? ' ' + sel.length + ' cards' : ''), go, { cls: 'sv-primary', disabled: !sel.length });
+      };
       switch (v.stage) {
+        case 'choose':
+          P.innerHTML = 'Rascal: choose which card to keep.';
+          btn('Choose a card', openPicker, { cls: 'sv-primary' });
+          break;
+        case 'place':
+          P.innerHTML = "Those cards don't match. Where should the drawn card" + (v.extraCard ? ' and a penalty card' : '') + ' go?';
+          btn('Left end', () => dispatch({ kind: 'place', left: true }));
+          btn('Right end', () => dispatch({ kind: 'place', left: false }));
+          break;
+        case 'end':
+          P.innerHTML = 'You can still use the card you just turned up.';
+          powers();
+          btn('End turn', () => dispatch({ kind: 'done' }), { cls: 'sv-primary' });
+          break;
+        case 'witch':
+          P.innerHTML = 'Witch: the top card is ' + cardName(v.drawn.v) + ".<br>Tap one of your opponent's cards, or one or more matching cards of yours, to trade for it.";
+          trade(() => dispatch({ kind: 'witch', ids: sel.slice() }));
+          break;
         case 'main':
           P.innerHTML = (v.caller !== null ? '<b>Your opponent called a vote — this is your last turn!</b><br>' : '') +
             'Drag the <b>deck</b> to the empty slot (or tap it) to draw, or drag the <b>discard</b> onto one of your cards.' +
             (sel.length ? selNote : '<br><span class="sv-muted">Tip: tap several of your cards first to exchange a matching set.</span>') +
+            (v.side.length ? '<br><span class="sv-muted">Or tap a face-up Squire card to take it instead of drawing.</span>' : '') +
             (v.amuletReady ? '<br><span class="sv-muted">Drag your Silver Amulet onto a card to protect it.</span>' : '');
           if (v.caller === null) btn('Call for a vote', () => dispatch({ kind: 'call' }), { cls: 'sv-danger', disabled: !v.canCall, title: v.callBlocked || 'End the round: your opponent gets one last turn' });
-          if (v.empath) btn('Use Empath', () => { localMode = 'empath'; render(view); });
-          if (v.rascal) btn('Use Rascal (peek deck)', () => dispatch({ kind: 'rascal' }));
+          powers();
           if (sel.length) btn('Clear selection', () => { sel = []; render(view); });
           break;
         case 'drawn': {
@@ -678,21 +822,31 @@
           P.innerHTML = 'You drew ' + cardName(c) + '.' + (ab ? ' <span class="sv-muted">Ability: ' + CARDS[c].text + '</span>' : '') +
             '<br>Drag it onto one of your cards to exchange, or onto the <b>discard pile</b> to discard' +
             (ab ? (ab.possible ? ' and use its ability' : ' (no valid targets for its ability)') : '') + '.' + selNote;
+          powers();
           if (sel.length) btn('Clear selection', () => { sel = []; render(view); });
           break;
         }
         case 'ability': {
+          if (v.ability.v === 11) {
+            P.innerHTML = '<span class="sv-muted">Witch</span><br>Look at the top card of the deck? You must then trade it for a card.';
+            btn('Look', () => dispatch({ kind: 'ability' }), { cls: 'sv-primary' });
+            btn('Skip ability', () => dispatch({ kind: 'skip' }));
+            break;
+          }
+          if (v.master) {
+            P.innerHTML = '<span class="sv-muted">Master</span><br>' + (masterCard
+              ? 'Taking ' + cardName(masterCard.v) + '. Tap one or more matching cards of yours to trade.' : 'Take a card from the discard pile.');
+            if (masterCard) trade(() => dispatch({ kind: 'ability', id: masterCard.id, ids: sel.slice() }));
+            btn(masterCard ? 'Pick another' : 'Pick a card', openPicker);
+            btn('Skip ability', () => dispatch({ kind: 'skip' }));
+            break;
+          }
           const s = v.ability.steps[picks.length];
           P.innerHTML = '<span class="sv-muted">' + CARDS[v.ability.v].name + ': ' + CARDS[v.ability.v].text + '</span><br>' + (s ? s.label : '');
           if (s && s.optional) btn('Done', sendAbility, { cls: 'sv-primary' });
           btn('Skip ability', () => { picks = []; dispatch({ kind: 'skip' }); });
           break;
         }
-        case 'witch':
-          P.innerHTML = 'Witch: swap these two cards?';
-          btn('Swap them', () => dispatch({ kind: 'witch', swap: true }), { cls: 'sv-primary' });
-          btn('Keep as is', () => dispatch({ kind: 'witch', swap: false }));
-          break;
       }
     }
     function renderScores() {
@@ -714,8 +868,8 @@
       const note = lr.note.replace(/\{P(\d)\}/g, (m, i) => +i === me ? 'You' : 'Your opponent');
       let head = '';
       if (v.phase === 'gameOver') {
-        head = v.totals[me] < v.totals[op] ? '<h2 class="sv-win">You win! ✧</h2>'
-             : v.totals[op] < v.totals[me] ? '<h2 class="sv-lose">Your opponent wins.</h2>' : '<h2>It\'s a tie!</h2>';
+        head = (v.winner === me ? '<h2 class="sv-win">You win! ✧</h2>' : '<h2 class="sv-lose">Your opponent wins.</h2>') +
+          (v.tieBreak ? '<p>The totals are tied, so the Silver Amulet decides it.</p>' : '');
       }
       R.box.innerHTML = head + '<h3>Round ' + v.round + ' results</h3><p>' + note + '.</p>' +
         '<p><b>Your village</b> — total ' + lr.sums[me] + ' → <b>' + lr.score[me] + '</b></p>' + miniRow(me) +
@@ -801,7 +955,8 @@
         '<ul><li><b>Draw from the deck</b>, then exchange it into your village or discard it (cards 5–12 let you use their ability when discarded this way).</li>' +
         '<li><b>Take the top discard</b> and exchange it into your village.</li>' +
         '<li><b>Call for a vote</b> with ' + MAX_CALL_CARDS + ' or fewer cards: your opponent gets one last turn, then all cards are revealed. Lowest (or tied) caller scores 0 and gets the Silver Amulet; otherwise the caller scores their total +' + CALL_PENALTY + '.</li>' +
-        '<li><b>Matching sets:</b> exchange several cards of the same value for one card (13 matches anything). A wrong guess keeps them all, adds the drawn card, and 3+ cards also add a penalty card.</li></ul>' +
+        '<li><b>Matching sets:</b> exchange several cards of the same value for one card (13 matches anything). A wrong guess keeps them all, adds the drawn card at the end you choose, and 3+ cards also add a penalty card.</li>' +
+        '<li><b>Tied game:</b> whoever the Silver Amulet lies closest to wins.</li></ul>' +
         '<h3>Cards</h3><ul class="sv-ref">' + ref + '</ul>' +
         '<div class="sv-box-actions"><button class="sv-btn sv-primary">Got it</button></div>';
       R.box.querySelector('button').onclick = () => { R.overlay.hidden = true; };
