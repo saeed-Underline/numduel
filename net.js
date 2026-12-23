@@ -8,6 +8,24 @@
 
   const REPLACED = 4001, KEEP_MS = 12 * 60 * 60 * 1000;
 
+  // Page version: the ?v= number index.html gives this script. The server compares it with its own
+  // copy, so a cached or long-open page can never play against a newer server.
+  const VERSION = (/[?&]v=(\d+)/.exec((document.currentScript || {}).src || '') || [])[1] || '';
+  // Reload once, past the browser cache. Returns false if that was already tried just now.
+  function refreshPage(hello) {
+    const s = area('sessionStorage');
+    try {
+      if (Date.now() - (+s.getItem('numduel:refreshed') || 0) < 60000) return false;
+      s.setItem('numduel:refreshed', String(Date.now()));
+    } catch (_) { return false; }
+    const url = new URL(location.href);
+    url.search = '';
+    url.searchParams.set('r', Date.now());
+    if (hello.game && hello.code) { url.searchParams.set('game', hello.game); url.searchParams.set('code', hello.code); }
+    location.replace(url);
+    return true;
+  }
+
   function wsUrl() {
     const h = location.hostname || 'localhost';
     if (!location.hostname || h === 'localhost' || h === '127.0.0.1') return 'ws://' + h + ':' + (window.NUMDUEL_WS_PORT || 9001) + '/ws';
@@ -37,7 +55,7 @@
       if (dead) return;
       clearTimeout(retryTimer);
       const sock = ws = new WebSocket(wsUrl());
-      sock.onopen = () => sock.send(JSON.stringify(hello));
+      sock.onopen = () => sock.send(JSON.stringify(Object.assign({ v: VERSION }, hello)));
       sock.onmessage = e => { if (sock === ws && !dead) receive(JSON.parse(e.data)); };
       sock.onclose = e => {
         if (sock !== ws || dead) return;
@@ -61,6 +79,10 @@
           hello = { type: 'room:join', code: m.code, token: m.token };
           on.status('', true);
           on.joined(m);
+          break;
+        case 'room:outdated':
+          if (!refreshPage(seat || hello)) finish('This page and the game server are different versions. Refresh with Ctrl+F5. If that does not help, the server needs a restart.');
+          else close();
           break;
         case 'room:state': on.state(m.view); break;
         case 'room:error':
@@ -106,8 +128,8 @@
 
   window.NumNet = {
     create: (game, name, on) => open({ type: 'room:create', game, name }, on),
-    join(code, name, on) {
-      const tab = tabSeat(), saved = browserSeat(), hello = { type: 'room:join', code, name };
+    join(code, name, on, game) {
+      const tab = tabSeat(), saved = browserSeat(), hello = { type: 'room:join', code, name, game };
       if (tab && tab.code === code) hello.token = tab.token;
       else if (saved && saved.code === code) { hello.token = saved.token; hello.soft = true; }
       return open(hello, on);

@@ -9,6 +9,8 @@
 // server -> room:joined {game, code, token} | room:state {view} | room:error {reason} | pong
 
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const GAMES = require('./games');
 
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // no 0/1/I/L/O
@@ -16,6 +18,11 @@ const EMPTY_ROOM_MS = 30 * 60 * 1000;   // everyone gone: keep the game this lon
 const BOT_MS = 900;
 const MAX_ROOMS = 2000;
 const REPLACED = 4001;                  // close code: the seat was opened elsewhere
+
+// The page version this server belongs to, read from the ?v= numbers in index.html at startup.
+const VERSION = (() => {
+  try { return /net\.js\?v=(\d+)/.exec(fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8'))[1]; } catch (_) { return null; }
+})();
 
 const rooms = new Map();      // code -> room
 const sessions = new Map();   // socket -> { room, token }
@@ -147,6 +154,12 @@ function handle(sock, msg) {
   const ses = sessions.get(sock);
   if (msg.type === 'room:create' || msg.type === 'room:join') {
     if (ses) return;
+    if (VERSION && msg.v !== VERSION) {
+      send(sock, { type: 'room:outdated' });
+      // Pages too old to know that message show this one instead.
+      if (msg.v === undefined) fail(sock, 'This page is out of date. Refresh it with Ctrl+F5.', true);
+      return;
+    }
     if (msg.type === 'room:join') return join(sock, msg);
     if (!Object.prototype.hasOwnProperty.call(GAMES, msg.game)) return fail(sock, 'Unknown game. Please refresh the page.');
     if (rooms.size >= MAX_ROOMS) return fail(sock, 'The server is full. Try again later.');
