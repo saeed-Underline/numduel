@@ -9,6 +9,7 @@ const Gullmere = require('../../gullmere/engine.js');
 const Silver = require('../../silver/silver.js');
 
 const PORT = 9155;
+const V = /net\.js\?v=(\d+)/.exec(require('node:fs').readFileSync(path.join(__dirname, '../../index.html'), 'utf8'))[1];
 let srv;
 test.before(() => new Promise(done => {
   srv = spawn('node', [path.join(__dirname, '../server.js')], { env: { ...process.env, PORT, STATIC_DIR: '' } });
@@ -29,7 +30,7 @@ async function client(hello) {
   c.send = m => ws.send(typeof m === 'string' ? m : JSON.stringify(m));
   c.act = action => c.send({ type: 'room:action', action });
   c.lead = action => c.send({ type: 'room:lead', action });
-  c.send(hello);
+  c.send({ v: V, ...hello });
   await until(() => c.view || c.error);
   return c;
 }
@@ -70,6 +71,12 @@ test('second tab gets its own seat; duplicated token takes the seat over', async
   const again = await join(a.code, { token: a.token });
   assert.strictEqual(again.token, a.token);
   await until(() => a.closed === 4001);
+});
+
+test('an outdated page is refused before it gets a seat', async () => {
+  const old = await client({ type: 'room:create', game: 'silver', v: undefined });
+  assert.match(old.error, /out of date/);
+  assert.strictEqual(old.code, null);
 });
 
 test('bad input never breaks the server', async () => {

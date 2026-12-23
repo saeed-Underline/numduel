@@ -222,7 +222,7 @@
     // Only a new Gullmere player needs to give a name first.
     if (state.game === 'gullmere' && !seat) { gullmereEnsure(code); show('game-gullmere'); return; }
     setText('join-status', 'Connecting…');
-    state.net = window.NumNet.join(code, '', handlers);
+    state.net = window.NumNet.join(code, '', handlers, state.game);
   }
 
   function resume(seat) {
@@ -397,7 +397,7 @@
         code,
         onBegin(name) {
           if (state.net) state.net.close();
-          state.net = code ? window.NumNet.join(code, name, handlers) : window.NumNet.create('gullmere', name, handlers);
+          state.net = code ? window.NumNet.join(code, name, handlers, 'gullmere') : window.NumNet.create('gullmere', name, handlers);
         },
         onAction: act,
         onLead: a => { if (state.net) state.net.lead(a); },
