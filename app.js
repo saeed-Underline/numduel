@@ -154,6 +154,7 @@
           conn._emit('close');
         }
       });
+      if (!this._destroyed) this._emit('close');
     }
     connect(otherId /*, opts */) {
       const conn = new WsConn(this, otherId);
@@ -201,6 +202,13 @@
       peerPrefix: 'silver-v3-',
       minPlayers: 2,
       maxPlayers: 2,
+    },
+    gullmere: {
+      title: 'Gullmere Light',
+      tagline: 'Hidden roles for 5 to 10 players. Keep the lighthouse burning and find the liars.',
+      peerPrefix: 'gullmere-v1-',
+      minPlayers: 5,
+      maxPlayers: 10,
     },
   };
 
@@ -348,6 +356,7 @@
     if (!state.game) return;
     state.role = 'host';
     state.myId = 'host';
+    if (state.game === 'gullmere') { gullmereStart(null); return; }
     show('hosting');
     setText('host-status', 'Connecting…');
     $('room-code').textContent = '····';
@@ -412,6 +421,7 @@
   }
 
   function connectTo(code) {
+    if (state.game === 'gullmere') { gullmereStart(code); return; }
     setText('join-status', 'Connecting…');
     const peer = newPeer();
     state.peer = peer;
@@ -731,6 +741,38 @@
     if (silverClient) { silverClient.destroy(); silverClient = null; }
   }
 
+  // ============================================================
+  // ============   GULLMERE LIGHT (5-10 players)    ============
+  // ============================================================
+  // Rules live in gullmere/engine.js; lobby, networking and UI in gullmere/gullmere.js.
+  // The session owns its own peer because it handles many guests and reconnects.
+  let gullmereSession = null;
+
+  function gullmereStart(code) {
+    gullmereStop();
+    state.code = code;
+    show('game-gullmere');
+    gullmereSession = window.Gullmere.createSession({
+      root: $('gullmere-root'),
+      role: state.role,
+      code,
+      prefix: GAMES.gullmere.peerPrefix,
+      newPeer,
+      genCode,
+      joinError: joinErrorText,
+      onCode: c => { state.code = c; },
+      onCopy: btn => copyToClipboard(buildShareUrl('gullmere', state.code))
+        .then(() => flashCopyFeedback(btn, 'Copied!'))
+        .catch(() => flashCopyFeedback(btn, 'Copy failed')),
+      onShare: onShareCode,
+      onLeave: backToGameMenu,
+    });
+  }
+
+  function gullmereStop() {
+    if (gullmereSession) { gullmereSession.destroy(); gullmereSession = null; }
+  }
+
   // ---------- Game over (1-on-1 games) ----------
   function endGame(iWon, finalDigits) {
     show('gameover');
@@ -786,6 +828,7 @@
     state.opponentReady = false;
     state.myId = null;
     silverStop();
+    gullmereStop();
 
     const joinCode = $('join-code');
     if (joinCode) joinCode.disabled = false;
