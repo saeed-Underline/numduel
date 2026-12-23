@@ -1,0 +1,78 @@
+/* Gullmere Light. Everything is scoped under .gm so the other games are untouched. */
+.gm { --lamp: #ffc65c; --sea: #2f8f9d; --wreck: #e8705a; --deep: #10253a; display: flex; flex-direction: column; gap: 16px; }
+.gm p { line-height: 1.45; }
+.gm h2, .gm p, .gm span, .gm strong { overflow-wrap: anywhere; }
+.gm button:focus-visible, .gm summary:focus-visible, .gm input:focus-visible { outline: 3px solid var(--lamp); outline-offset: 2px; }
+.gm button.primary { background: var(--lamp); color: #1d1605; }
+.gm button.primary:hover:not(:disabled) { background: #ffd684; }
+.gm button.primary:disabled { background: var(--surface); color: var(--muted); }
+.gm button.secondary:disabled { opacity: .5; }
+.gm-label { color: var(--muted); font-size: 14px; }
+.gm .gm-name { letter-spacing: 0; text-transform: none; font-size: 22px; font-family: inherit; }
+
+.gm-tower { width: 100%; border-radius: 16px; background: linear-gradient(#0b1a2b, #1b3c52); display: block; }
+.gm-tower .beam { fill: var(--lamp); opacity: .22; }
+.gm-tower .glow { fill: var(--lamp); opacity: .35; }
+.gm-tower .lamp { fill: var(--lamp); }
+.gm-tower .stone { fill: #dce5e6; }
+.gm-tower .band { fill: var(--wreck); }
+.gm-tower .rock { fill: #07121d; }
+.gm-tower .sea { fill: var(--sea); opacity: .6; }
+
+.gm-score { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.gm-track span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+.gm-track b { display: flex; gap: 6px; }
+.gm-track i { flex: 1; height: 10px; border-radius: 5px; background: var(--surface-2); }
+.gm-track.saved i.on { background: var(--lamp); }
+.gm-track.wrecked i.on { background: var(--wreck); }
+
+.gm-ship { background: var(--deep); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 6px; }
+.gm-ship p { color: #b9cbd6; }
+.gm-ship strong { color: var(--lamp); font-size: 22px; }
+.gm-ship.safe h2 { color: var(--lamp); }
+.gm-ship.lost h2 { color: var(--wreck); }
+.gm-main { display: flex; flex-direction: column; gap: 12px; }
+.gm-main h3 { margin: 8px 0 0; }
+.gm-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.gm-warn, .gm-lost { color: var(--wreck); }
+.gm-won { color: var(--lamp); }
+.gm-notice { background: var(--wreck); color: #210b06; font-weight: 600; padding: 10px 14px; border-radius: 10px; }
+.gm-votes { display: flex; flex-direction: column; gap: 2px; font-size: 14px; color: var(--muted); }
+.gm-votes b { color: var(--text); }
+
+.gm-cards { display: flex; gap: 10px; }
+.gm .gm-oil { width: 56px; height: 72px; padding: 0; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 800; color: #1d1605; background: var(--lamp); }
+.gm .gm-oil.v2 { background: #d9a24a; }
+.gm .gm-oil.v1 { background: #8d774f; color: #fff; }
+.gm .gm-oil.v0 { background: #33475a; color: #dbe6ee; }
+.gm button.gm-oil { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--text); }
+
+.gm-people { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.gm-people li { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.gm .gm-person { width: 100%; background: var(--surface); color: var(--text); border: 2px solid transparent; border-radius: 12px; padding: 10px 12px; text-align: left; font-size: 15px; }
+.gm .gm-person strong, .gm .gm-person small { display: block; }
+.gm .gm-person small { font-weight: 400; font-size: 13px; color: var(--muted); }
+.gm button.gm-person { border-color: var(--border); }
+.gm .gm-person.on { border-color: var(--lamp); background: var(--surface-2); }
+.gm .gm-person.keeper { border-color: var(--lamp); }
+.gm .gm-person.wrecker { border-color: var(--wreck); }
+
+.gm-role { border-radius: 12px; padding: 16px; color: #1d1605; background: var(--lamp); }
+.gm-role.wrecker { background: var(--wreck); color: #210b06; }
+
+.gm-seats { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.gm-seats li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 6px 14px; background: var(--surface); border-radius: 10px; }
+.gm-seats em { color: var(--muted); font-style: normal; font-size: 13px; }
+.gm button.gm-small { width: auto; padding: 10px 12px; font-size: 13px; background: var(--surface-2); color: var(--text); }
+
+.gm-history { list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.gm-history li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.gm-history b { width: 100%; }
+.gm-history .wrecker { color: var(--wreck); }
+
+.gm details { background: var(--surface); border-radius: 12px; padding: 0 14px; font-size: 14px; }
+.gm summary { cursor: pointer; font-weight: 600; padding: 14px 0; }
+.gm details p, .gm details ol { padding-bottom: 12px; color: #c4cfdb; }
+.gm-log ol { list-style: none; line-height: 1.6; }
+@media (prefers-reduced-motion: reduce) { .screen { animation: none; } }
+.gm .code-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

@@ -7,8 +7,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Number Duel</title>
-<link rel="stylesheet" href="styles.css?v=4">
-<link rel="stylesheet" href="silver/silver.css?v=4">
+<link rel="stylesheet" href="styles.css?v=5">
+<link rel="stylesheet" href="silver/silver.css?v=5">
+<link rel="stylesheet" href="gullmere/gullmere.css?v=5">
 </head>
 <body>
 <main id="app">
@@ -35,6 +36,10 @@
       <button class="game-card" data-game="silver">
         <strong>Silver</strong>
         <small>2 players. Swap, peek and bluff to keep your village's total lowest.</small>
+      </button>
+      <button class="game-card" data-game="gullmere">
+        <strong>Gullmere Light</strong>
+        <small>5 to 10 players. Keep the lighthouse burning while hidden Wreckers lie to your face.</small>
       </button>
     </div>
   </section>
@@ -144,6 +149,10 @@
     <div id="silver-root"></div>
   </section>
 
+  <section class="screen" data-screen="game-gullmere" hidden>
+    <div id="gullmere-root"></div>
+  </section>
+
   <section class="screen" data-screen="gameover" hidden>
     <div class="gameover-stage" id="gameover-stage">
       <div class="confetti" id="confetti" aria-hidden="true"></div>
@@ -160,7 +169,9 @@
 
 </main>
 
-<script src="silver/silver.js?v=4"></script>
-<script src="app.js?v=4"></script>
+<script src="silver/silver.js?v=5"></script>
+<script src="gullmere/engine.js?v=5"></script>
+<script src="gullmere/gullmere.js?v=5"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
