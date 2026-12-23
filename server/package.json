@@ -2,11 +2,12 @@
   "name": "numduel-relay",
   "version": "1.0.0",
   "private": true,
-  "description": "WebSocket room-relay for Number Duel (replaces the PeerJS WebRTC broker).",
+  "description": "Number Duel game server: runs every game and sends each player only what they may see.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "STATIC_DIR=.. node server.js"
+    "dev": "STATIC_DIR=.. node server.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"

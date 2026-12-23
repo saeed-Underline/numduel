@@ -1,231 +1,37 @@
 (function () {
   'use strict';
 
-  // Excludes 0/1/I/O/L to avoid visual ambiguity.
-  const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   const CODE_LEN = 4;
-
-  // ---------- WebSocket-backed peer shim (replaces PeerJS) ----------
-  // We use a tiny relay server over wss:// to route messages between peers, so
-  // the app keeps working in networks where WebRTC traffic is blocked.
-  //
-  // The WsPeer / WsConn classes match the slice of the PeerJS API the rest of
-  // app.js relies on:
-  //   peer.on('open' | 'connection' | 'error', fn), peer.connect(otherId),
-  //   peer.id, peer.destroy()
-  //   conn.on('open' | 'data' | 'close' | 'error', fn), conn.send(msg),
-  //   conn.peer, conn.open, conn.close()
-  //
-  // The host claims a room by sending {type:'host', code}; the server assigns the
-  // host's logical id = code. A guest sends {type:'join', code} and gets back
-  // {type:'joined', id, hostId}. From then on, peer-to-peer traffic is wrapped as
-  // {type:'msg', to, payload} and the server routes by id.
-
-  function wsUrlForBroker() {
-    const h = location.hostname || 'localhost';
-    if (!location.hostname || h === 'localhost' || h === '127.0.0.1') {
-      // Local dev: relay listens on a separate port (configurable via window.NUMDUEL_WS).
-      const port = (window.NUMDUEL_WS_PORT) || 9001;
-      return 'ws://' + h + ':' + port + '/ws';
-    }
-    // Production: served via nginx at /ws on the same origin (auto-uses wss when the page is on https).
-    return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
-  }
-
-  class WsConn {
-    constructor(peer, otherId) {
-      this._peer = peer;
-      this.peer = otherId;
-      this.open = false;
-      this._handlers = { open: [], data: [], close: [], error: [] };
-    }
-    on(event, fn) {
-      (this._handlers[event] = this._handlers[event] || []).push(fn);
-      return this;
-    }
-    _emit(event) {
-      const args = Array.prototype.slice.call(arguments, 1);
-      (this._handlers[event] || []).forEach(fn => { try { fn.apply(null, args); } catch (e) { console.error(e); } });
-    }
-    send(msg) {
-      const ws = this._peer && this._peer._ws;
-      if (ws && ws.readyState === 1 /* OPEN */) {
-        ws.send(JSON.stringify({ type: 'msg', to: this.peer, payload: msg }));
-      }
-    }
-    close() {
-      if (!this.open) return;
-      this.open = false;
-      this._peer && this._peer._conns.delete(this.peer);
-      this._emit('close');
-    }
-  }
-
-  class WsPeer {
-    constructor(id) {
-      // id !== undefined → host claiming this id as the room code.
-      // id === undefined → guest (server assigns an id on join).
-      this.id = id || null;
-      this._role = id ? 'host' : 'guest';
-      this._ws = null;
-      this._conns = new Map();
-      this._handlers = { open: [], connection: [], error: [], close: [] };
-      this._opened = false;
-      this._destroyed = false;
-      this._connect();
-    }
-    on(event, fn) {
-      (this._handlers[event] = this._handlers[event] || []).push(fn);
-      return this;
-    }
-    _emit(event) {
-      const args = Array.prototype.slice.call(arguments, 1);
-      (this._handlers[event] || []).forEach(fn => { try { fn.apply(null, args); } catch (e) { console.error(e); } });
-    }
-    _connect() {
-      let ws;
-      try { ws = new WebSocket(wsUrlForBroker()); }
-      catch (e) {
-        setTimeout(() => this._emit('error', { type: 'network', message: e.message }), 0);
-        return;
-      }
-      this._ws = ws;
-      ws.addEventListener('open', () => {
-        if (this._destroyed) { try { ws.close(); } catch (_) {} return; }
-        if (this._role === 'host') {
-          ws.send(JSON.stringify({ type: 'host', code: this.id }));
-          // peer.open fires when 'hosted' confirmation arrives.
-        } else {
-          // Guest: peer.open fires immediately so the caller can invoke peer.connect().
-          this._opened = true;
-          this._emit('open', this.id);
-        }
-      });
-      ws.addEventListener('message', (e) => this._onServerMessage(e));
-      ws.addEventListener('close', () => this._onWsClose());
-      ws.addEventListener('error', () => {
-        if (!this._opened) this._emit('error', { type: 'network', message: 'ws-open-failed' });
-      });
-    }
-    _onServerMessage(event) {
-      let msg;
-      try { msg = JSON.parse(event.data); } catch { return; }
-      if (msg.type === 'hosted') {
-        this.id = msg.id;
-        this._opened = true;
-        this._emit('open', this.id);
-      } else if (msg.type === 'joined') {
-        this.id = msg.id;
-        const conn = this._conns.get(msg.hostId);
-        if (conn) {
-          conn.open = true;
-          conn._emit('open');
-        }
-      } else if (msg.type === 'peer-joined') {
-        const conn = new WsConn(this, msg.id);
-        this._conns.set(msg.id, conn);
-        this._emit('connection', conn);
-        setTimeout(() => {
-          if (this._conns.has(msg.id)) {
-            conn.open = true;
-            conn._emit('open');
-          }
-        }, 0);
-      } else if (msg.type === 'peer-left') {
-        const conn = this._conns.get(msg.id);
-        if (conn) {
-          conn.open = false;
-          this._conns.delete(msg.id);
-          conn._emit('close');
-        }
-      } else if (msg.type === 'msg') {
-        const conn = this._conns.get(msg.from);
-        if (conn) conn._emit('data', msg.payload);
-      } else if (msg.type === 'error') {
-        this._emit('error', { type: msg.errorType || 'server-error', message: msg.reason || 'error' });
-      }
-    }
-    _onWsClose() {
-      const conns = Array.from(this._conns.values());
-      this._conns.clear();
-      conns.forEach(conn => {
-        if (conn.open) {
-          conn.open = false;
-          conn._emit('close');
-        }
-      });
-      if (!this._destroyed) this._emit('close');
-    }
-    connect(otherId /*, opts */) {
-      const conn = new WsConn(this, otherId);
-      this._conns.set(otherId, conn);
-      const doSend = () => {
-        if (this._ws && this._ws.readyState === 1) {
-          this._ws.send(JSON.stringify({ type: 'join', code: otherId }));
-        }
-      };
-      if (this._ws && this._ws.readyState === 1) doSend();
-      else if (this._ws) this._ws.addEventListener('open', doSend, { once: true });
-      return conn;
-    }
-    destroy() {
-      this._destroyed = true;
-      if (this._ws) { try { this._ws.close(); } catch (_) {} }
-      this._ws = null;
-      this._conns.clear();
-    }
-  }
-
-  function newPeer(id) { return new WsPeer(id); }
 
   // ---------- Game registry ----------
   const GAMES = {
     guess4: {
       title: 'Guess 4 Digit',
       tagline: "Crack your opponent's 4-digit number with color-coded feedback.",
-      peerPrefix: 'guess4-v1-',
-      fixedDigits: 4,
-      minPlayers: 2,
-      maxPlayers: 2,
     },
     hilo: {
       title: 'Higher or Lower',
       tagline: 'Each guess gets a higher / lower hint until someone hits the number.',
-      peerPrefix: 'hilo-v1-',
-      fixedDigits: null,
-      minPlayers: 2,
-      maxPlayers: 2,
     },
     silver: {
       title: 'Silver',
       tagline: 'Two players, four rounds. Keep the fewest werewolves in your village.',
-      peerPrefix: 'silver-v3-',
-      minPlayers: 2,
-      maxPlayers: 2,
     },
     gullmere: {
       title: 'Gullmere Light',
       tagline: 'Hidden roles for 5 to 10 players. Keep the lighthouse burning and find the liars.',
-      peerPrefix: 'gullmere-v1-',
-      minPlayers: 5,
-      maxPlayers: 10,
     },
   };
 
   // ---------- State ----------
+  // The server runs the games. This page only keeps its connection and draws the latest view.
   const state = {
     game: null,
-    role: null,
-    peer: null,
-    conn: null,
     code: null,
+    net: null,          // NumNet connection while seated or connecting
+    creating: false,
+    duelKey: '',        // which screen of which round the number games last drew
     digits: 4,
-    mySecret: null,
-    iAmReady: false,
-    opponentReady: false,
-    myTurn: false,
-    gameOver: false,
-    myId: null,                 // 'host' for host; relay-assigned id for guest
   };
 
   // ---------- DOM helpers ----------
@@ -235,15 +41,6 @@
     document.querySelectorAll('.screen').forEach(s => {
       s.hidden = s.dataset.screen !== name;
     });
-  }
-
-  // ---------- Code generation ----------
-  function genCode() {
-    let s = '';
-    for (let i = 0; i < CODE_LEN; i++) {
-      s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
-    }
-    return s;
   }
 
   // ---------- Share / copy helpers ----------
@@ -334,310 +131,217 @@
   }
 
   function backToMainMenu() {
+    leaveRoom();
     state.game = null;
-    quitConnection();
-    show('main-menu');
+    showMainMenu();
   }
 
   function backToGameMenu() {
-    quitConnection();
-    if (state.game) {
-      const g = GAMES[state.game];
-      setText('game-menu-title', g.title);
-      setText('game-menu-tagline', g.tagline);
-      show('game-menu');
-    } else {
-      show('main-menu');
-    }
+    leaveRoom();
+    if (state.game) selectGame(state.game);
+    else showMainMenu();
   }
 
-  // ---------- Hosting ----------
+  function showMainMenu() {
+    const seat = window.NumNet.browserSeat();
+    const btn = $('btn-resume');
+    btn.hidden = !(seat && GAMES[seat.game]);
+    if (!btn.hidden) btn.textContent = 'Return to ' + GAMES[seat.game].title + ' (' + seat.code + ')';
+    show('main-menu');
+  }
+
+  // ---------- Connection ----------
+  function leaveRoom() {
+    const net = state.net;
+    state.net = null;
+    state.code = null;
+    state.duelKey = '';
+    if (net) net.leave();
+    silverStop();
+    gullmereStop();
+    setBanner('');
+    clearConfetti();
+  }
+
+  function setBanner(text) {
+    setText('banner-text', text);
+    $('disconnect-banner').hidden = !text;
+  }
+
+  const handlers = {
+    joined(m) {
+      state.game = m.game;      // the code decides the game, whichever menu it was typed into
+      state.code = m.code;
+      if (m.game === 'gullmere') { gullmereEnsure(m.code).setCode(m.code); show('game-gullmere'); }
+    },
+    state(view) {
+      if (state.game === 'gullmere') { gullmereEnsure(state.code).render(view); return; }
+      renderPair(view);
+    },
+    status(text, connected) {
+      if (gullmereSession) return gullmereSession.status(text);
+      if (state.code) return setBanner(text);
+      setText(state.creating ? 'host-status' : 'join-status', connected ? '' : text);
+    },
+    fail(reason) {
+      state.net = null;
+      setBanner('');
+      if (gullmereSession && !state.code) return gullmereSession.fail(reason);
+      state.code = null;
+      gullmereStop();
+      silverStop();
+      show('joining');
+      setText('join-status', reason);
+    },
+  };
+
   function host() {
     if (!state.game) return;
-    state.role = 'host';
-    state.myId = 'host';
-    if (state.game === 'gullmere') { gullmereStart(null); return; }
+    leaveRoom();
+    state.creating = true;
+    if (state.game === 'gullmere') { gullmereEnsure(null); show('game-gullmere'); return; }
     show('hosting');
-    setText('host-status', 'Connecting…');
     $('room-code').textContent = '····';
     setCodeButtonsEnabled(false);
-    tryHost(5);
+    setText('host-status', 'Connecting…');
+    state.net = window.NumNet.create(state.game, '', handlers);
   }
 
-  function tryHost(retriesLeft) {
-    const code = genCode();
-    const peer = newPeer(GAMES[state.game].peerPrefix + code);
-
-    peer.on('open', () => {
-      state.peer = peer;
-      state.code = code;
-      $('room-code').textContent = code;
-      setCodeButtonsEnabled(true);
-      setText('host-status', 'Waiting for opponent…');
-    });
-
-    peer.on('connection', (conn) => {
-      conn.on('open', () => {
-        state.conn = conn;
-        wireConnection(conn);
-      });
-    });
-
-    peer.on('error', (err) => {
-      if (err.type === 'unavailable-id' && retriesLeft > 0) {
-        peer.destroy();
-        tryHost(retriesLeft - 1);
-      } else if (err.type === 'peer-unavailable') {
-        // not relevant for host
-      } else {
-        setText('host-status', 'Error: ' + err.type);
-      }
-    });
-  }
-
-  // ---------- Joining ----------
   function joinScreen() {
     if (!state.game) return;
-    state.role = 'guest';
-    show('joining');
     setText('join-status', '');
     $('join-code').value = '';
+    show('joining');
     setTimeout(() => $('join-code').focus(), 50);
   }
 
-  // Explain a failed join. The relay reports when the same code is hosted under
-  // another prefix: a different game, or a different version of this app.
-  function joinErrorText(code, reason) {
-    const m = /^other-prefix:(.+)$/.exec(reason || '');
-    if (!m) return 'No game found with code ' + code + '. Check the code and that the host is still waiting.';
-    const prefix = m[1];
-    const game = Object.keys(GAMES).find(k => GAMES[k].peerPrefix === prefix);
-    if (game && game !== state.game) {
-      return 'Code ' + code + ' is for ' + GAMES[game].title + ', not ' + GAMES[state.game].title +
-        '. Go back and choose ' + GAMES[game].title + '.';
-    }
-    return 'Code ' + code + ' was created with a different version of the app. ' +
-      'Refresh this page (and the host\'s) to get the latest version, then try again.';
-  }
-
   function connectTo(code) {
-    if (state.game === 'gullmere') { gullmereStart(code); return; }
+    leaveRoom();
+    state.creating = false;
+    const seat = [window.NumNet.tabSeat(), window.NumNet.browserSeat()].find(s => s && s.code === code);
+    // Only a new Gullmere player needs to give a name first.
+    if (state.game === 'gullmere' && !seat) { gullmereEnsure(code); show('game-gullmere'); return; }
     setText('join-status', 'Connecting…');
-    const peer = newPeer();
-    state.peer = peer;
-    state.code = code;
-
-    peer.on('error', (err) => {
-      if (err.type === 'peer-unavailable') {
-        setText('join-status', joinErrorText(code, err.message));
-      } else {
-        setText('join-status', 'Error: ' + err.type);
-      }
-    });
-
-    peer.on('open', () => {
-      const conn = peer.connect(GAMES[state.game].peerPrefix + code, { reliable: true });
-      state.conn = conn;
-      conn.on('open', () => {
-        state.myId = peer.id;
-        wireConnection(conn);
-      });
-    });
+    state.net = window.NumNet.join(code, '', handlers);
   }
 
-  // ---------- Connection wiring ----------
-  function wireConnection(conn) {
-    conn.on('data', handleMessage);
-    conn.on('close', handleDisconnect);
-    conn.on('error', handleDisconnect);
-
-    if (state.game === 'silver') {
-      silverOnConnected();
-    } else if (state.game === 'hilo') {
-      enterDigitsPick(state.role === 'host');
-    } else {
-      state.digits = GAMES.guess4.fixedDigits;
-      enterSetup();
-    }
+  function resume(seat) {
+    state.game = seat.game;
+    $('join-code').value = seat.code;
+    show('joining');
+    connectTo(seat.code);
   }
 
-  function send(msg) {
-    if (state.conn && state.conn.open) state.conn.send(msg);
-  }
+  function act(action) { return !!state.net && state.net.action(action); }
 
-
-  // ---------- Higher or Lower: digit count picker ----------
-  function enterDigitsPick(asHost) {
-    if (asHost) {
-      setText('digits-pick-title', 'Choose number length');
-      setText('digits-pick-hint', 'How many digits should each secret number have?');
-      $('digits-options').hidden = false;
-      setText('digits-status', '');
-    } else {
-      setText('digits-pick-title', 'Connected!');
-      setText('digits-pick-hint', 'Waiting for the host to choose number length.');
-      $('digits-options').hidden = true;
-      setText('digits-status', '');
-    }
-    show('digits-pick');
-  }
-
-  function onDigitsPick(n) {
-    state.digits = n;
-    send({ type: 'digits', value: n });
-    enterSetup();
-  }
-
-  // ---------- 1-on-1 setup (Guess 4 / Higher or Lower) ----------
-  function enterSetup() {
-    state.iAmReady = false;
-    state.opponentReady = false;
-    state.gameOver = false;
-    state.mySecret = null;
-
-    const placeholder = '•'.repeat(state.digits);
-    const input = $('secret-input');
-    input.value = '';
-    input.setAttribute('maxlength', String(state.digits));
-    input.setAttribute('placeholder', placeholder);
-    setText('setup-hint', state.digits + ' digits. Your opponent will try to guess this.');
-    $('btn-ready').disabled = false;
-    setText('setup-status', 'Enter your number and tap Ready.');
-    show('setup');
-    setTimeout(() => input.focus(), 50);
-  }
-
-  function onReady() {
-    const v = $('secret-input').value.trim();
-    const re = new RegExp('^\\d{' + state.digits + '}$');
-    if (!re.test(v)) {
-      setText('setup-status', 'Enter exactly ' + state.digits + ' digits.');
+  // ---------- Two-player games: waiting, opponent status ----------
+  function renderPair(view) {
+    if (view.waiting) {
+      $('room-code').textContent = state.code;
+      setCodeButtonsEnabled(true);
+      setText('host-status', 'Waiting for opponent…');
+      show('hosting');
       return;
     }
-    state.mySecret = v;
-    state.iAmReady = true;
-    $('btn-ready').disabled = true;
-    send({ type: 'ready' });
-
-    if (state.opponentReady) {
-      maybeStart();
-    } else {
-      setText('setup-status', 'Waiting for opponent…');
-    }
+    setBanner(view.left ? 'Your opponent left the game.'
+      : view.offline ? 'Your opponent is disconnected. They can come back.' : '');
+    if (state.game === 'silver') {
+      show('game-silver');
+      silverEnsureClient().render(view.game);
+    } else renderDuel(view.game);
   }
 
-  function maybeStart() {
-    if (!(state.iAmReady && state.opponentReady)) return;
-    if (state.role === 'host') {
-      const firstPlayer = Math.random() < 0.5 ? 'host' : 'guest';
-      send({ type: 'start', firstPlayer });
-      startGame(firstPlayer === 'host');
-    }
-  }
-
-  // ---------- Per-game UI ids (1-on-1 games) ----------
+  // ---------- Guess 4 Digit / Higher or Lower ----------
   function gameIds() {
-    if (state.game === 'guess4') {
-      return {
-        screen: 'game-guess4',
-        secret: 'g4-my-secret',
-        indicator: 'g4-turn-indicator',
-        input: 'g4-guess-input',
-        btn: 'btn-g4-guess',
-        myList: 'g4-my-guesses',
-        theirList: 'g4-their-guesses',
-      };
-    }
+    const p = state.game === 'guess4' ? 'g4' : 'hilo';
     return {
-      screen: 'game-hilo',
-      secret: 'hilo-my-secret',
-      indicator: 'hilo-turn-indicator',
-      input: 'hilo-guess-input',
-      btn: 'btn-hilo-guess',
-      myList: 'hilo-my-guesses',
-      theirList: 'hilo-their-guesses',
+      screen: 'game-' + state.game,
+      secret: p + '-my-secret',
+      indicator: p + '-turn-indicator',
+      input: p + '-guess-input',
+      btn: 'btn-' + p + '-guess',
+      myList: p + '-my-guesses',
+      theirList: p + '-their-guesses',
     };
   }
 
-  function startGame(myTurn) {
-    state.myTurn = myTurn;
-    state.gameOver = false;
-
-    const ids = gameIds();
-    $(ids.myList).innerHTML = '';
-    $(ids.theirList).innerHTML = '';
-    const input = $(ids.input);
+  function prepareInput(id, digits) {
+    const input = $(id);
     input.value = '';
-    input.setAttribute('maxlength', String(state.digits));
-    input.setAttribute('placeholder', '•'.repeat(state.digits));
-    $(ids.secret).textContent = state.mySecret;
-    show(ids.screen);
-    updateTurnUI();
+    input.setAttribute('maxlength', String(digits));
+    input.setAttribute('placeholder', '•'.repeat(digits));
   }
 
-  function updateTurnUI() {
-    const ids = gameIds();
-    const indicator = $(ids.indicator);
-    const input = $(ids.input);
-    const btn = $(ids.btn);
-    if (state.myTurn) {
-      indicator.textContent = 'Your turn';
-      indicator.classList.remove('waiting');
-      input.disabled = false;
-      btn.disabled = false;
-      setTimeout(() => input.focus(), 50);
-    } else {
-      indicator.textContent = "Opponent's turn";
-      indicator.classList.add('waiting');
-      input.disabled = true;
-      btn.disabled = true;
+  function renderDuel(v) {
+    const key = v.n + ':' + v.phase, entered = key !== state.duelKey, ids = gameIds();
+    state.duelKey = key;
+    state.digits = v.digits;
+
+    if (v.phase === 'digits') {
+      setText('digits-pick-title', v.picker ? 'Choose number length' : 'Connected!');
+      setText('digits-pick-hint', v.picker ? 'How many digits should each secret number have?' : 'Waiting for your opponent to choose the number length.');
+      $('digits-options').hidden = !v.picker;
+      show('digits-pick');
+      return;
     }
+
+    if (v.phase === 'setup') {
+      if (entered) {
+        clearConfetti();
+        prepareInput('secret-input', v.digits);
+        $(ids.myList).innerHTML = '';
+        $(ids.theirList).innerHTML = '';
+        setText('setup-hint', v.digits + ' digits. Your opponent will try to guess this.');
+        show('setup');
+        setTimeout(() => $('secret-input').focus(), 50);
+      }
+      if (v.secret) $('secret-input').value = v.secret;
+      $('secret-input').disabled = !!v.secret;
+      $('btn-ready').disabled = !!v.secret;
+      setText('setup-status', v.secret ? 'Waiting for opponent…'
+        : v.oppReady ? 'Opponent is ready. Waiting for you…' : 'Enter your number and tap Ready.');
+      return;
+    }
+
+    appendNew(ids.myList, v.mine);
+    appendNew(ids.theirList, v.theirs);
+    if (v.phase === 'over') {
+      if (entered) endGame(v);
+      return;
+    }
+    $(ids.secret).textContent = v.secret;
+    if (entered) { prepareInput(ids.input, v.digits); show(ids.screen); }
+    const indicator = $(ids.indicator);
+    indicator.textContent = v.myTurn ? 'Your turn' : "Opponent's turn";
+    indicator.classList.toggle('waiting', !v.myTurn);
+    $(ids.input).disabled = !v.myTurn;
+    $(ids.btn).disabled = !v.myTurn;
+    if (v.myTurn) setTimeout(() => $(ids.input).focus(), 50);
+  }
+
+  function appendNew(listId, guesses) {
+    const from = $(listId).children.length;
+    guesses.slice(from).forEach(g => {
+      if (state.game === 'guess4') appendGuess4Row(listId, g.digits, g.feedback);
+      else appendHiloRow(listId, g.digits, g.hint);
+    });
+  }
+
+  const enteredDigits = id => {
+    const v = $(id).value.trim();
+    return v.length === state.digits && /^[0-9]+$/.test(v) ? v : null;
+  };
+
+  function onReady() {
+    const v = enteredDigits('secret-input');
+    if (!v) return setText('setup-status', 'Enter exactly ' + state.digits + ' digits.');
+    act({ type: 'secret', digits: v });
   }
 
   function onGuess() {
-    if (!state.myTurn || state.gameOver) return;
-    const ids = gameIds();
-    const v = $(ids.input).value.trim();
-    const re = new RegExp('^\\d{' + state.digits + '}$');
-    if (!re.test(v)) {
-      $(ids.input).focus();
-      return;
-    }
-    $(ids.input).value = '';
-    send({ type: 'guess', digits: v });
-    state.myTurn = false;
-    $(ids.input).disabled = true;
-    $(ids.btn).disabled = true;
-    $(ids.indicator).textContent = 'Checking…';
-    $(ids.indicator).classList.add('waiting');
-  }
-
-  function handleOpponentGuess(digits) {
-    if (state.game === 'guess4') {
-      const feedback = scoreGuess(digits, state.mySecret);
-      const won = feedback.every(c => c === 'green');
-      appendGuess4Row('g4-their-guesses', digits, feedback);
-      send({ type: 'result', digits, feedback, won });
-      if (won) { state.gameOver = true; endGame(false, digits); }
-      else { state.myTurn = true; updateTurnUI(); }
-    } else {
-      const hint = compareNumbers(digits, state.mySecret);
-      const won = hint === 'correct';
-      appendHiloRow('hilo-their-guesses', digits, hint);
-      send({ type: 'result', digits, hint, won });
-      if (won) { state.gameOver = true; endGame(false, digits); }
-      else { state.myTurn = true; updateTurnUI(); }
-    }
-  }
-
-  function handleResult(msg) {
-    if (state.game === 'guess4') {
-      appendGuess4Row('g4-my-guesses', msg.digits, msg.feedback);
-    } else {
-      appendHiloRow('hilo-my-guesses', msg.digits, msg.hint);
-    }
-    if (msg.won) { state.gameOver = true; endGame(true, msg.digits); }
-    else { state.myTurn = false; updateTurnUI(); }
+    const ids = gameIds(), v = enteredDigits(ids.input);
+    if (!v) return $(ids.input).focus();
+    if (act({ type: 'guess', digits: v })) $(ids.input).value = '';
   }
 
   function appendGuess4Row(listId, digits, feedback) {
@@ -672,119 +376,56 @@
     li.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }
 
-  function scoreGuess(guess, secret) {
-    const len = guess.length;
-    const result = new Array(len).fill('red');
-    const used = new Array(len).fill(false);
-    for (let i = 0; i < len; i++) {
-      if (guess[i] === secret[i]) { result[i] = 'green'; used[i] = true; }
-    }
-    for (let i = 0; i < len; i++) {
-      if (result[i] === 'green') continue;
-      for (let j = 0; j < len; j++) {
-        if (!used[j] && guess[i] === secret[j]) { result[i] = 'yellow'; used[j] = true; break; }
-      }
-    }
-    return result;
-  }
-
-  function compareNumbers(guess, secret) {
-    const g = parseInt(guess, 10);
-    const s = parseInt(secret, 10);
-    if (g === s) return 'correct';
-    return s > g ? 'higher' : 'lower';
-  }
-
-  // ============================================================
-  // ============       SILVER (2-player PvP)        ============
-  // ============================================================
-  // Game rules and table UI live in silver/silver.js (window.SilverPvP).
-  // The host runs the authoritative engine as player 0; the guest is player 1.
-  // Guests send {type:'silver:action'}; the host replies with a redacted
-  // {type:'silver:state'} view, so face-down cards never reach the other browser.
-  let silverEngine = null;
+  // ---------- Silver (table UI in silver/silver.js) ----------
   let silverClient = null;
 
   function silverEnsureClient() {
-    if (!silverClient) silverClient = window.SilverPvP.createClient($('silver-root'), silverDispatch, { onLeave: backToGameMenu });
+    if (!silverClient) silverClient = window.SilverPvP.createClient($('silver-root'), act, { onLeave: backToGameMenu });
     return silverClient;
   }
-
-  function silverOnConnected() {
-    show('game-silver');
-    silverEnsureClient();
-    if (state.role === 'host') {
-      silverEngine = window.SilverPvP.createEngine(silverPublish);
-      silverEngine.newGame();
-      silverPublish();
-    } else {
-      silverClient.waiting('Connected. Waiting for the host to deal…');
-    }
-  }
-
-  function silverPublish() {
-    if (!silverEngine) return;
-    silverEnsureClient().render(silverEngine.viewFor(0));
-    send({ type: 'silver:state', view: silverEngine.viewFor(1) });
-  }
-
-  function silverDispatch(action) {
-    if (state.role === 'host') {
-      if (silverEngine) silverEngine.handle(0, action);
-    } else {
-      send({ type: 'silver:action', action });
-    }
-  }
-
   function silverStop() {
-    silverEngine = null;
     if (silverClient) { silverClient.destroy(); silverClient = null; }
   }
 
-  // ============================================================
-  // ============   GULLMERE LIGHT (5-10 players)    ============
-  // ============================================================
-  // Rules live in gullmere/engine.js; lobby, networking and UI in gullmere/gullmere.js.
-  // The session owns its own peer because it handles many guests and reconnects.
+  // ---------- Gullmere Light (lobby and table UI in gullmere/gullmere.js) ----------
   let gullmereSession = null;
 
-  function gullmereStart(code) {
-    gullmereStop();
-    state.code = code;
-    show('game-gullmere');
-    gullmereSession = window.Gullmere.createSession({
-      root: $('gullmere-root'),
-      role: state.role,
-      code,
-      prefix: GAMES.gullmere.peerPrefix,
-      newPeer,
-      genCode,
-      joinError: joinErrorText,
-      onCode: c => { state.code = c; },
-      onCopy: btn => copyToClipboard(buildShareUrl('gullmere', state.code))
-        .then(() => flashCopyFeedback(btn, 'Copied!'))
-        .catch(() => flashCopyFeedback(btn, 'Copy failed')),
-      onShare: onShareCode,
-      onLeave: backToGameMenu,
-    });
+  function gullmereEnsure(code) {
+    if (!gullmereSession) {
+      gullmereSession = window.Gullmere.createSession({
+        root: $('gullmere-root'),
+        code,
+        onBegin(name) {
+          if (state.net) state.net.close();
+          state.net = code ? window.NumNet.join(code, name, handlers) : window.NumNet.create('gullmere', name, handlers);
+        },
+        onAction: act,
+        onLead: a => { if (state.net) state.net.lead(a); },
+        onCopy: btn => copyToClipboard(buildShareUrl('gullmere', state.code))
+          .then(() => flashCopyFeedback(btn, 'Copied!'))
+          .catch(() => flashCopyFeedback(btn, 'Copy failed')),
+        onShare: onShareCode,
+        onLeave: backToGameMenu,
+      });
+    }
+    return gullmereSession;
   }
-
   function gullmereStop() {
     if (gullmereSession) { gullmereSession.destroy(); gullmereSession = null; }
   }
 
-  // ---------- Game over (1-on-1 games) ----------
-  function endGame(iWon, finalDigits) {
+  // ---------- Game over (number games) ----------
+  function endGame(v) {
     show('gameover');
     const stage = $('gameover-stage');
     stage.classList.remove('won', 'lost');
     void stage.offsetWidth;
-    stage.classList.add(iWon ? 'won' : 'lost');
-    setText('gameover-title', iWon ? 'You won!' : 'You lost');
-    setText('gameover-detail', iWon
-      ? 'You cracked their number: ' + finalDigits
-      : 'They guessed your number (' + state.mySecret + ') with ' + finalDigits);
-    if (iWon) showConfetti();
+    stage.classList.add(v.won ? 'won' : 'lost');
+    setText('gameover-title', v.won ? 'You won!' : 'You lost');
+    setText('gameover-detail', v.won
+      ? 'You cracked their number: ' + v.final
+      : 'They guessed your number: ' + v.final);
+    if (v.won) showConfetti();
     else clearConfetti();
   }
 
@@ -811,89 +452,16 @@
     $('confetti').innerHTML = '';
   }
 
-  function onRematch() {
-    send({ type: 'rematch' });
-    enterSetup();
-    setText('setup-status', 'Rematch! Pick a new number and tap Ready.');
-  }
-
-  // ---------- Connection lifecycle ----------
-  function quitConnection() {
-    const peer = state.peer;
-    state.peer = null;
-    state.conn = null;
-    state.role = null;
-    state.gameOver = false;
-    state.iAmReady = false;
-    state.opponentReady = false;
-    state.myId = null;
-    silverStop();
-    gullmereStop();
-
-    const joinCode = $('join-code');
-    if (joinCode) joinCode.disabled = false;
-    const btnConnect = $('btn-connect');
-    if (btnConnect) btnConnect.disabled = false;
-
-    $('disconnect-banner').hidden = true;
-    clearConfetti();
-    if (peer) { try { peer.destroy(); } catch (_) {} }
-  }
-
-  function handleDisconnect() {
-    if (state.gameOver) return;
-    if (!state.peer) return;
-    $('disconnect-banner').hidden = false;
-  }
-
-  // ---------- Message routers ----------
-  function handleMessage(msg) {
-    if (!msg || typeof msg !== 'object') return;
-    switch (msg.type) {
-      case 'silver:state':
-        // Guest: redacted view from the host.
-        if (state.role === 'guest' && state.game === 'silver') {
-          show('game-silver');
-          silverEnsureClient().render(msg.view);
-        }
-        break;
-      case 'silver:action':
-        // Host: the guest (player 1) acted.
-        if (state.role === 'host' && silverEngine) silverEngine.handle(1, msg.action);
-        break;
-      case 'digits':
-        state.digits = msg.value;
-        enterSetup();
-        break;
-      case 'ready':
-        state.opponentReady = true;
-        if (state.iAmReady) maybeStart();
-        else setText('setup-status', 'Opponent is ready. Waiting for you…');
-        break;
-      case 'start':
-        startGame(msg.firstPlayer === state.role);
-        break;
-      case 'guess':
-        handleOpponentGuess(msg.digits);
-        break;
-      case 'result':
-        handleResult(msg);
-        break;
-      case 'rematch':
-        if (state.gameOver) {
-          enterSetup();
-          setText('setup-status', 'Opponent wants a rematch. Pick your number.');
-        }
-        break;
-    }
-  }
-
   // ---------- Wire up UI ----------
   document.querySelectorAll('.game-card').forEach(b =>
     b.addEventListener('click', () => selectGame(b.dataset.game)));
   document.querySelectorAll('.digits-options [data-digits]').forEach(b =>
-    b.addEventListener('click', () => onDigitsPick(parseInt(b.dataset.digits, 10))));
+    b.addEventListener('click', () => act({ type: 'digits', value: parseInt(b.dataset.digits, 10) })));
 
+  $('btn-resume').addEventListener('click', () => {
+    const seat = window.NumNet.browserSeat();
+    if (seat) resume(seat); else showMainMenu();
+  });
   $('btn-host').addEventListener('click', host);
   $('btn-join').addEventListener('click', joinScreen);
   $('btn-copy-code').addEventListener('click', onCopyCode);
@@ -909,7 +477,7 @@
   $('btn-ready').addEventListener('click', onReady);
   $('btn-g4-guess').addEventListener('click', onGuess);
   $('btn-hilo-guess').addEventListener('click', onGuess);
-  $('btn-rematch').addEventListener('click', onRematch);
+  $('btn-rematch').addEventListener('click', () => act({ type: 'rematch' }));
   $('btn-quit').addEventListener('click', backToGameMenu);
 
   document.querySelectorAll('[data-action="back-to-game-menu"]').forEach(b =>
@@ -952,7 +520,6 @@
     // Clean the URL so a refresh later doesn't re-trigger the auto-join.
     history.replaceState({}, '', location.pathname);
     state.game = game;
-    state.role = 'guest';
     setText('game-menu-title', GAMES[game].title);
     setText('game-menu-tagline', GAMES[game].tagline);
     show('joining');
@@ -963,6 +530,8 @@
   }
 
   if (!tryAutoJoinFromUrl()) {
-    show('main-menu');
+    const seat = window.NumNet.tabSeat();   // this tab was refreshed mid-game
+    if (seat && GAMES[seat.game]) resume(seat);
+    else showMainMenu();
   }
 })();

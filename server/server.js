@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 'use strict';
 
-// Number Duel WebSocket relay.
-// Hosts and guests connect over wss://<host>/ws (or ws://localhost:9001/ws locally).
-// The server keeps an in-memory map of rooms keyed by code, routes peer-to-peer
-// messages through itself, and emits peer-joined/peer-left lifecycle events.
+// Number Duel game server.
+// Players connect over wss://<host>/ws (or ws://localhost:9001/ws locally).
+// The games themselves run here: see rooms.js (seats, reconnects) and games.js (rules).
 
 const http = require('http');
 const fs   = require('fs');
 const path = require('path');
 const { WebSocketServer } = require('ws');
+const rooms = require('./rooms');
 
 const PORT       = parseInt(process.env.PORT || '9001', 10);
 const HOST       = process.env.HOST || '127.0.0.1';
@@ -23,44 +23,6 @@ const STATIC_DIR = process.env.STATIC_DIR === ''
   : process.env.STATIC_DIR
     ? path.resolve(process.env.STATIC_DIR)
     : path.resolve(__dirname, '..');
-
-// rooms: code -> { hostSocket, hostId, guests: Map<id, socket> }
-const rooms = new Map();
-// socket -> { id, role: 'host' | 'guest', code }
-const sessions = new WeakMap();
-
-function genGuestId() {
-  return 'guest-' + Math.random().toString(36).slice(2, 10);
-}
-
-function safeJson(data) {
-  try { return JSON.parse(data); } catch { return null; }
-}
-
-function send(socket, obj) {
-  if (socket && socket.readyState === 1 /* WebSocket.OPEN */) {
-    try { socket.send(JSON.stringify(obj)); } catch (_) {}
-  }
-}
-
-function teardownSession(socket) {
-  const s = sessions.get(socket);
-  if (!s) return;
-  sessions.delete(socket);
-  const room = rooms.get(s.code);
-  if (!room) return;
-  if (s.role === 'host') {
-    // Host left — notify every guest, drop the room.
-    for (const [gid, gsock] of room.guests) {
-      send(gsock, { type: 'peer-left', id: s.id });
-      try { gsock.close(1000, 'host left'); } catch (_) {}
-    }
-    rooms.delete(s.code);
-  } else {
-    room.guests.delete(s.id);
-    send(room.hostSocket, { type: 'peer-left', id: s.id });
-  }
-}
 
 // ---- Static file server (dev convenience only) ----
 const MIME = {
@@ -77,10 +39,11 @@ const MIME = {
 function serveStatic(req, res) {
   if (!STATIC_DIR) {
     res.writeHead(404);
-    res.end('Number Duel relay');
+    res.end('Number Duel server');
     return;
   }
-  const url = decodeURI(req.url.split('?')[0]);
+  let url;
+  try { url = decodeURI(req.url.split('?')[0]); } catch (_) { res.writeHead(400); res.end('bad request'); return; }
   let rel = url === '/' ? '/index.html' : url;
   const filePath = path.normalize(path.join(STATIC_DIR, rel));
   if (!filePath.startsWith(STATIC_DIR)) {
@@ -100,81 +63,37 @@ function serveStatic(req, res) {
 const server = http.createServer((req, res) => {
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size }));
+    res.end(JSON.stringify({ ok: true, mode: 'server-games', rooms: rooms.count() }));
     return;
   }
   serveStatic(req, res);
 });
 
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 });
 
 wss.on('connection', (socket) => {
+  socket.alive = true;
+  socket.on('pong', () => { socket.alive = true; });
   socket.on('message', (data) => {
-    const msg = safeJson(data.toString());
-    if (!msg || typeof msg !== 'object') return;
-
-    // ---- Room lifecycle ----
-    if (msg.type === 'host') {
-      if (sessions.has(socket)) return send(socket, { type: 'error', errorType: 'already-in-room', reason: 'already-in-room' });
-      const code = typeof msg.code === 'string' ? msg.code.slice(0, 64) : '';
-      if (!code) return send(socket, { type: 'error', errorType: 'bad-code', reason: 'bad-code' });
-      if (rooms.has(code)) return send(socket, { type: 'error', errorType: 'unavailable-id', reason: 'code-taken' });
-      const id = code; // host's logical id equals the room code (matches the PeerJS-era peer id)
-      rooms.set(code, { hostSocket: socket, hostId: id, guests: new Map() });
-      sessions.set(socket, { id, role: 'host', code });
-      send(socket, { type: 'hosted', id });
-      return;
-    }
-
-    if (msg.type === 'join') {
-      if (sessions.has(socket)) return send(socket, { type: 'error', errorType: 'already-in-room', reason: 'already-in-room' });
-      const code = typeof msg.code === 'string' ? msg.code.slice(0, 64) : '';
-      const room = rooms.get(code);
-      if (!room) {
-        // Same 4-character code hosted under another prefix? Then the guest picked a
-        // different game, or is running an older/newer cached copy of the app.
-        const suffix = code.slice(code.lastIndexOf('-') + 1);
-        let other = null;
-        if (suffix && suffix !== code) {
-          for (const key of rooms.keys()) {
-            if (key.endsWith('-' + suffix)) { other = key.slice(0, key.length - suffix.length); break; }
-          }
-        }
-        return send(socket, { type: 'error', errorType: 'peer-unavailable',
-          reason: other ? 'other-prefix:' + other : 'no-such-room' });
-      }
-      const id = genGuestId();
-      room.guests.set(id, socket);
-      sessions.set(socket, { id, role: 'guest', code });
-      send(socket, { type: 'joined', id, hostId: room.hostId });
-      send(room.hostSocket, { type: 'peer-joined', id });
-      return;
-    }
-
-    // ---- In-room messages ----
-    const s = sessions.get(socket);
-    if (!s) return send(socket, { type: 'error', errorType: 'not-in-room', reason: 'not-in-room' });
-    const room = rooms.get(s.code);
-    if (!room) return;
-
-    if (msg.type === 'msg') {
-      const targetId = msg.to;
-      let target = null;
-      if (targetId === room.hostId) target = room.hostSocket;
-      else if (room.guests.has(targetId)) target = room.guests.get(targetId);
-      if (target && target !== socket) {
-        send(target, { type: 'msg', from: s.id, payload: msg.payload });
-      }
-      return;
-    }
+    let msg;
+    try { msg = JSON.parse(data.toString()); } catch (_) { return; }
+    if (msg && typeof msg === 'object') rooms.message(socket, msg);
   });
-
-  socket.on('close', () => teardownSession(socket));
-  socket.on('error', () => teardownSession(socket));
+  socket.on('close', () => rooms.disconnect(socket));
+  socket.on('error', () => rooms.disconnect(socket));
 });
 
+// Phones that vanish without closing the connection are noticed within a minute.
+setInterval(() => {
+  wss.clients.forEach((socket) => {
+    if (!socket.alive) return socket.terminate();
+    socket.alive = false;
+    socket.ping();
+  });
+}, 25000).unref();
+
 server.listen(PORT, HOST, () => {
-  console.log('Number Duel relay listening on ' + HOST + ':' + PORT +
+  console.log('Number Duel server listening on ' + HOST + ':' + PORT +
     (STATIC_DIR ? ' (also serving static from ' + STATIC_DIR + ')' : ''));
 });
 

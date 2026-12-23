@@ -7,15 +7,15 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Number Duel</title>
-<link rel="stylesheet" href="styles.css?v=5">
-<link rel="stylesheet" href="silver/silver.css?v=5">
-<link rel="stylesheet" href="gullmere/gullmere.css?v=5">
+<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="silver/silver.css?v=6">
+<link rel="stylesheet" href="gullmere/gullmere.css?v=6">
 </head>
 <body>
 <main id="app">
 
   <div class="banner" id="disconnect-banner" hidden>
-    <span>Connection lost</span>
+    <span id="banner-text"></span>
     <button data-action="back-to-game-menu">Menu</button>
   </div>
 
@@ -24,6 +24,7 @@
       <h1>Number Duel</h1>
       <p class="tagline">Pick a game</p>
     </div>
+    <button class="primary" id="btn-resume" hidden></button>
     <div class="game-list">
       <button class="game-card" data-game="guess4">
         <strong>Guess 4 Digit</strong>
@@ -169,9 +170,9 @@
 
 </main>
 
-<script src="silver/silver.js?v=5"></script>
-<script src="gullmere/engine.js?v=5"></script>
-<script src="gullmere/gullmere.js?v=5"></script>
-<script src="app.js?v=5"></script>
+<script src="silver/silver.js?v=6"></script>
+<script src="gullmere/gullmere.js?v=6"></script>
+<script src="net.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

@@ -1,25 +1,16 @@
-/* Gullmere Light - lobby, networking and table UI (rules live in engine.js).
+/* Gullmere Light - lobby and table UI. The rules run on the server (engine.js).
  *
- * createSession(opts) runs one player's side of a table:
- *   host   owns the engine, hands each guest a seat and a redacted view
- *   guest  sends {type:'gm:hello', name, token} then {type:'gm:action', action}
- * The token stays in localStorage, so a guest whose phone slept gets the same seat back.
+ * createSession(opts) draws one player's screen. app.js feeds it with render(view) and
+ * status(text), and gets the player's input back through onBegin, onAction and onLead.
  */
 (function () {
   'use strict';
 
-  const E = window.GullmereEngine;
-  const BOT_DELAY = 900, RETRY_MS = 2500, MAX_RETRIES = 40;
   const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
   const store = {
     get(k) { try { return localStorage.getItem('gullmere:' + k) || ''; } catch (_) { return ''; } },
     set(k, v) { try { localStorage.setItem('gullmere:' + k, v); } catch (_) {} },
   };
-  function myToken() {
-    let t = store.get('token');
-    if (!t) { t = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join(''); store.set('token', t); }
-    return t;
-  }
 
   const TOWER = '<svg class="gm-tower" viewBox="0 0 320 120" role="img" aria-label="Lighthouse over the bay">' +
     '<path class="beam" d="M92 34 320 4V74Z"/><circle class="glow" cx="90" cy="34" r="16"/>' +
@@ -39,141 +30,38 @@
 
   function createSession(o) {
     const { root } = o;
-    const isHost = o.role === 'host';
-    let peer = null, conn = null, engine = null, view = null, name = '', myId = null, code = o.code || null;
-    let dead = false, joined = false, retries = 0, retryTimer = null, botTimer = null, wake = null;
+    let view = null, code = o.code || null, dead = false, wake = null, awake = false;
     let status = '', picks = [], showRole = false, phaseKey = '', sent = false;
-    const guests = new Map();   // conn -> seat id
-    const seats = new Map();    // token -> seat id
 
-    // ================= networking =================
-    function openPeer() {
-      if (dead) return;
-      clearTimeout(retryTimer);
-      if (peer) peer.destroy();
-      isHost ? openHost() : openGuest();
-    }
-    function retry(text) {
-      if (dead) return;
-      clearTimeout(retryTimer);
-      if (++retries > MAX_RETRIES) { status = 'Could not reconnect. Leave the table and join again.'; return draw(); }
-      status = text; draw();
-      retryTimer = setTimeout(openPeer, RETRY_MS);
-    }
-    function openHost() {
-      const wanted = code || o.genCode();
-      const p = peer = o.newPeer(o.prefix + wanted);
-      p.on('open', () => {
-        if (p !== peer) return;
-        code = wanted; retries = 0; status = '';
-        o.onCode(code);
-        draw();
-      });
-      p.on('connection', c => c.on('open', () => wireGuest(c)));
-      p.on('error', err => {
-        if (p !== peer) return;
-        // A brand-new table just picks another code; a reconnecting one must keep its own.
-        if (err.type === 'unavailable-id' && !joined) { code = null; return retry('Setting up the table…'); }
-        retry(joined ? 'Connection lost. Reopening the table…' : 'Cannot reach the game server. Trying again…');
-      });
-      p.on('close', () => { if (p === peer) retry('Connection lost. Reopening the table…'); });
-    }
-    function wireGuest(c) {
-      c.on('data', m => {
-        if (!m || typeof m !== 'object') return;
-        if (m.type === 'gm:hello') return seatGuest(c, m);
-        if (m.type === 'gm:action' && guests.has(c)) engine.handle(guests.get(c), m.action);
-      });
-      c.on('close', () => {
-        const id = guests.get(c);
-        guests.delete(c);
-        if (id === undefined || Array.from(guests.values()).includes(id)) return;
-        if (engine.state.phase === 'lobby') engine.removePlayer(id);
-        else engine.setOnline(id, false);
-      });
-    }
-    function seatGuest(c, m) {
-      const token = String(m.token || '').slice(0, 64);
-      if (!token || guests.has(c)) return;
-      const known = seats.get(token);
-      if (known !== undefined && engine.state.players.some(p => p.id === known)) {
-        guests.set(c, known);
-        return engine.setOnline(known, true);
-      }
-      const id = engine.addPlayer(m.name, false);
-      if (id < 0) return c.send({ type: 'gm:full', reason: engine.state.phase === 'lobby' ? 'This table is full.' : 'This game has already started.' });
-      seats.set(token, id);
-      guests.set(c, id);
-      publish();
-    }
-    function openGuest() {
-      const p = peer = o.newPeer();
-      p.on('open', () => {
-        if (p !== peer) return;
-        conn = p.connect(o.prefix + code);
-        conn.on('open', () => { retries = 0; conn.send({ type: 'gm:hello', name, token: myToken() }); });
-        conn.on('data', m => {
-          if (p !== peer || !m) return;
-          if (m.type === 'gm:state') { joined = true; status = ''; receive(m.view); }
-          else if (m.type === 'gm:full') stop(m.reason);
-        });
-        conn.on('close', () => { if (p === peer) retry('Connection lost. Finding the table again…'); });
-      });
-      p.on('error', err => {
-        if (p !== peer) return;
-        if (err.type === 'peer-unavailable' && !joined) return stop(o.joinError(code, err.message));
-        retry(joined ? 'Waiting for the host to come back…' : 'Cannot reach the game server. Trying again…');
-      });
-    }
-    function stop(reason) {
-      const p = peer; peer = null;
-      if (p) p.destroy();
-      joined = false; view = null; status = reason;
-      drawName();
-    }
-
-    // ================= state =================
-    function publish() {
-      if (dead) return;
-      guests.forEach((id, c) => c.send({ type: 'gm:state', view: engine.viewFor(id) }));
-      receive(engine.viewFor(myId));
-      clearTimeout(botTimer);
-      botTimer = setTimeout(() => engine.botStep(), BOT_DELAY);
-    }
     function receive(v) {
       const key = [v.phase, v.night, v.rejects].join(':');
       if (key !== phaseKey) {
-        phaseKey = key; picks = []; sent = false;
+        phaseKey = key; picks = [];
         if (v.phase === 'reveal') showRole = false;
         window.scrollTo(0, 0);
       }
+      // The server's view says what still needs doing, so a tap lost with the connection can be repeated.
+      sent = false;
       view = v;
+      if (!awake) { awake = true; keepAwake(); }
       draw();
     }
     function act(action) {
-      sent = true;
-      if (isHost) { if (!engine.handle(myId, action)) sent = false; }
-      else if (conn && conn.open) conn.send({ type: 'gm:action', action });
-      else sent = false;
+      sent = o.onAction(action);
       draw();
     }
     function begin() {
-      const v = root.querySelector('#gm-name').value.trim();
-      if (!v) { status = 'Enter a name first.'; return drawName(); }
-      name = v; store.set('name', v); status = 'Connecting…';
-      if (isHost) {
-        engine = E.createEngine(publish);
-        myId = engine.addPlayer(name, false);
-        joined = false;
-      } else drawName();
-      openPeer();
-      keepAwake();
+      const name = root.querySelector('#gm-name').value.trim();
+      if (!name) { status = 'Enter a name first.'; return drawName(); }
+      store.set('name', name); status = 'Connecting…';
+      drawName();
+      o.onBegin(name);
     }
     async function keepAwake() {
       try { if (navigator.wakeLock && !dead) wake = await navigator.wakeLock.request('screen'); } catch (_) {}
     }
     function onVisible() {
-      if (document.visibilityState !== 'visible' || dead || !name) return;
+      if (document.visibilityState !== 'visible' || dead || !awake) return;
       keepAwake();
     }
     document.addEventListener('visibilitychange', onVisible);
@@ -185,10 +73,10 @@
     function drawName() {
       const old = root.querySelector('#gm-name');
       const value = old ? old.value : store.get('name');
-      root.innerHTML = '<div class="gm">' + TOWER + '<h2>' + (isHost ? 'Open a table' : 'Join table ' + esc(code)) + '</h2>' +
+      root.innerHTML = '<div class="gm">' + TOWER + '<h2>' + (!code ? 'Open a table' : 'Join table ' + esc(code)) + '</h2>' +
         '<label class="gm-label" for="gm-name">Your name at the table</label>' +
         '<input class="code-input gm-name" id="gm-name" maxlength="14" autocomplete="off" value="' + esc(value) + '">' +
-        btn('begin', isHost ? 'Open table' : 'Join table') + '<p class="status" role="status">' + esc(status) + '</p>' + RULES +
+        btn('begin', !code ? 'Open table' : 'Join table') + '<p class="status" role="status">' + esc(status) + '</p>' + RULES +
         btn('leave', 'Back', 'secondary') + '</div>';
     }
 
@@ -205,14 +93,14 @@
 
     function lobby() {
       const n = view.players.length, L = view.limits;
-      const rows = view.players.map((p, i) => '<li><span>' + nm(i) + (p.bot ? ' <em>bot</em>' : '') + '</span>' +
-        (isHost && p.bot ? btn('unbot', 'Remove', 'gm-small', 'data-id="' + p.id + '" aria-label="Remove ' + esc(p.name) + '"') : '') + '</li>').join('');
-      return TOWER + '<h2>Table ' + esc(code || '····') + '</h2><p class="hint">' + (isHost
+      const rows = view.players.map((p, i) => '<li><span>' + nm(i) + (p.bot ? ' <em>bot</em>' : p.online ? '' : ' <em>away</em>') + '</span>' +
+        (view.lead && p.bot ? btn('unbot', 'Remove', 'gm-small', 'data-id="' + p.id + '" aria-label="Remove ' + esc(p.name) + '"') : '') + '</li>').join('');
+      return TOWER + '<h2>Table ' + esc(code || '····') + '</h2><p class="hint">' + (view.lead
           ? 'Share the code or link. Each player needs their own phone or browser.'
-          : 'You have a seat. The host starts the game.') + '</p>' +
-        (isHost ? '<div class="code-buttons">' + btn('copy', 'Copy link', 'secondary code-button', code ? '' : 'disabled') + btn('share', 'Share', 'secondary code-button', code ? '' : 'disabled') + '</div>' : '') +
+          : 'You have a seat. The first player at the table starts the game.') + '</p>' +
+        (view.lead ? '<div class="code-buttons">' + btn('copy', 'Copy link', 'secondary code-button', code ? '' : 'disabled') + btn('share', 'Share', 'secondary code-button', code ? '' : 'disabled') + '</div>' : '') +
         '<h3>' + n + ' of ' + L.max + ' seats taken</h3><ul class="gm-seats">' + rows + '</ul>' +
-        (isHost ? btn('bot', 'Add a bot', 'secondary', n >= L.max ? 'disabled' : '') +
+        (view.lead ? btn('bot', 'Add a bot', 'secondary', n >= L.max ? 'disabled' : '') +
           btn('start', n < L.min ? 'Need ' + (L.min - n) + ' more to start' : 'Start game', 'primary', n < L.min ? 'disabled' : '') : '') +
         RULES + btn('leave', 'Leave table', 'secondary');
     }
@@ -278,7 +166,7 @@
           const won = v.winner === v.role;
           return '<h2 class="' + (won ? 'gm-won' : 'gm-lost') + '">' + (won ? 'Your side won' : 'Your side lost') + '</h2><p>' +
             (v.winner === 'keeper' ? 'The Keepers brought enough ships home.' : 'The Wreckers put enough ships on the rocks.') + '</p>' +
-            (isHost ? btn('again', 'Back to the lobby') : '<p class="hint">The host can open another game.</p>') +
+            (view.lead ? btn('again', 'Back to the lobby') : '<p class="hint">The first player at the table can open another game.</p>') +
             '<h3>What everyone burned</h3><ul class="gm-history">' + v.history.map(h => '<li><b>' + h.night + '. ' + esc(h.ship) + (h.safe ? ' saved' : ' wrecked') + '</b>' +
               (h.crew.length ? h.crew.map(i => '<span class="' + v.players[i].role + '">' + esc(v.players[i].name) + ' ' + h.plays[i] + '</span>').join('') : '<span>No crew</span>') + '</li>').join('') + '</ul>';
         }
@@ -321,7 +209,7 @@
         const inner = '<strong>' + nm(i) + '</strong><small>' + (tags.join(' · ') || '&nbsp;') + '</small>';
         return '<li>' + (selectable(i) ? '<button class="gm-person ' + cls + '" data-gm="pick" data-t="' + i + '" aria-pressed="' + on + '">' + inner + '</button>'
           : '<div class="gm-person ' + cls + '">' + inner + '</div>') +
-          (isHost && !p.online && !p.autopilot && v.phase !== 'over' ? btn('autopilot', 'Let a bot play', 'gm-small', 'data-id="' + p.id + '"') : '') + '</li>';
+          (view.lead && !p.online && !p.autopilot && v.phase !== 'over' ? btn('autopilot', 'Let a bot play', 'gm-small', 'data-id="' + p.id + '"') : '') + '</li>';
       }).join('') + '</ul>';
     }
 
@@ -344,11 +232,11 @@
         case 'leave': return o.onLeave();
         case 'copy': return o.onCopy(b);
         case 'share': return o.onShare(b);
-        case 'bot': return void engine.addBot();
-        case 'unbot': return engine.removePlayer(id);
-        case 'start': joined = true; return void engine.hostAction({ type: 'start' });
-        case 'again': return void engine.hostAction({ type: 'again' });
-        case 'autopilot': return void engine.hostAction({ type: 'autopilot', id });
+        case 'bot': return o.onLead({ type: 'bot' });
+        case 'unbot': return o.onLead({ type: 'remove', id });
+        case 'start': return o.onLead({ type: 'start' });
+        case 'again': return o.onLead({ type: 'again' });
+        case 'autopilot': return o.onLead({ type: 'autopilot', id });
         case 'role': showRole = !showRole; return draw();
         case 'ack': showRole = false; return act({ type: 'ack' });
         case 'yes': return act({ type: 'vote', yes: true });
@@ -371,15 +259,17 @@
     drawName();
 
     return {
+      render: receive,
+      setCode(c) { code = c; },
+      status(text) { status = text; draw(); },
+      // Could not get a seat: back to the name screen with the reason.
+      fail(text) { view = null; status = text; drawName(); },
       destroy() {
         dead = true;
-        clearTimeout(retryTimer); clearTimeout(botTimer);
         root.removeEventListener('click', onClick);
         root.removeEventListener('keydown', onKey);
         document.removeEventListener('visibilitychange', onVisible);
         if (wake) wake.release().catch(() => {});
-        const p = peer; peer = null;
-        if (p) p.destroy();
         root.innerHTML = '';
       },
     };
