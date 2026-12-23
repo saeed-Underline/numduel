@@ -1,12 +1,12 @@
 /* Silver — 2-player PvP for Number Duel.
  *
  * Two parts:
- *   createEngine(onChange)  host-only, authoritative game state. Player 0 = host, 1 = guest.
+ *   createEngine(onChange)  runs on the server (server/games.js). Player 0 opened the game, 1 joined.
  *                           engine.handle(p, action) validates and applies a player's action;
  *                           engine.viewFor(p) returns a JSON-safe, redacted view for that player
  *                           (face-down cards only carry a value if that player has seen them).
  *   createClient(root, dispatch)  renders a view with drag & drop + move animations and turns
- *                           user gestures into actions, which app.js routes to the host engine.
+ *                           user gestures into actions, which app.js sends to the server.
  *
  * The engine has no DOM dependencies, so it can also be loaded in Node for testing.
  */
@@ -74,8 +74,9 @@
     function startRound() {
       g.round++;
       const deck = [];
-      for (let v = 0; v <= 13; v++) for (let i = 0; i < COUNT(v); i++) deck.push({ id: ++uid, v, faceUp: false });
+      for (let v = 0; v <= 13; v++) for (let i = 0; i < COUNT(v); i++) deck.push({ id: 0, v, faceUp: false });
       shuffle(deck);
+      deck.forEach(c => { c.id = ++uid; });   // after shuffling, so an id says nothing about the card
       g.deck = deck;
       g.villages = [[], []];
       for (let i = 0; i < 5; i++) { g.villages[0].push(deck.pop()); g.villages[1].push(deck.pop()); }

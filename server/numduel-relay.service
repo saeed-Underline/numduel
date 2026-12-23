@@ -1,5 +1,5 @@
 [Unit]
-Description=Number Duel WebSocket Relay
+Description=Number Duel game server
 After=network.target
 
 [Service]

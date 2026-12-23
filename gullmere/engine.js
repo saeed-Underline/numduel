@@ -1,8 +1,8 @@
 /* Gullmere Light - rules engine.
  *
- * An original hidden-role game for 5-10 players. The host's browser runs this engine and
+ * An original hidden-role game for 5-10 players. The server runs this engine and
  * sends every player a redacted view (viewFor), so roles, hands and unrevealed votes never
- * reach the other browsers. No DOM dependencies: tests load it directly in Node.
+ * reach another player's device.
  *
  * A night: the captain names a crew -> everyone votes -> the crew secretly burn one card each
  *   -> light >= need: ship saved, the captain may use the spyglass on one crew member
@@ -60,6 +60,12 @@
       if (i < 0 || started()) return;
       g.players.splice(i, 1);
       changed();
+    }
+    // Leaving for good: free the seat in the lobby, hand it to a bot during a game.
+    function leave(id) {
+      if (!started()) return removePlayer(id);
+      const p = g.players.find(x => x.id === id);
+      if (p) { p.online = false; p.autopilot = true; changed(); }
     }
     function setOnline(id, online) {
       const p = g.players.find(x => x.id === id);
@@ -119,7 +125,7 @@
       const light = cards.reduce((a, b) => a + b, 0);
       const safe = crew.length > 0 && light >= need();
       g.lastShip = { night: g.night, ship: g.ship, crew: crew.slice(), captain: g.captain, cards, light, need: need(), safe };
-      // plays stay on the host until the game is over
+      // plays stay on the server until the game is over
       g.history.push(Object.assign({ plays: Object.assign({}, crew.length ? g.plays : {}) }, g.lastShip));
       g[safe ? 'saved' : 'wrecked']++;
       log('The ' + g.ship + (safe ? ' comes in safely' : ' hits the rocks') + (crew.length ? ' (light ' + light + ', needed ' + need() + ').' : '.'));
@@ -206,8 +212,10 @@
       changed();
       return true;
     }
-    function hostAction(a) {
+    function leadAction(a) {
       let ok = false;
+      if (a.type === 'bot') return addBot() >= 0;
+      if (a.type === 'remove') { const p = g.players.find(x => x.id === a.id); return !!p && p.bot && (removePlayer(a.id), true); }
       if (a.type === 'start' && g.phase === 'lobby') ok = start();
       else if (a.type === 'again' && g.phase === 'over') {
         // Back to the lobby so people can join, leave or be swapped for bots.
@@ -304,7 +312,7 @@
       return v;
     }
 
-    return { addPlayer, addBot, removePlayer, setOnline, handle, hostAction, botStep, viewFor, state: g };
+    return { addPlayer, addBot, removePlayer, setOnline, leave, handle, leadAction, botStep, viewFor, state: g };
   }
 
   const api = { createEngine, MIN, MAX, WRECKERS, DECK, GOALS };
